@@ -78,7 +78,7 @@ void net_set_hello(const tl_hmd *hmd)
     bool resend = g_hello_set && g_sock >= 0;
     g_hello_set = true;
     if (resend) {
-        tl_msg_hello m = { TL_PROTO_VERSION, 0, g_hello };
+        tl_msg_hello m = { TL_PROTO_VERSION, TL_VERSION_CODE, g_hello };
         send_locked(TL_MSG_HELLO, &m, sizeof(m));
     }
     pthread_mutex_unlock(&g_lock);
@@ -175,7 +175,7 @@ static void *net_thread(void *arg)
 
         pthread_mutex_lock(&g_lock);
         g_sock = s;
-        tl_msg_hello m = { TL_PROTO_VERSION, 0, g_hello };
+        tl_msg_hello m = { TL_PROTO_VERSION, TL_VERSION_CODE, g_hello };
         bool ok = send_locked(TL_MSG_HELLO, &m, sizeof(m));
         pthread_mutex_unlock(&g_lock);
 

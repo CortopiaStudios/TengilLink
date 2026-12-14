@@ -8,6 +8,7 @@ bool net_send(uint32_t type, const void *a, size_t a_size, const void *b, size_t
 void net_ping(void);
 bool net_clock_valid(void);
 uint32_t net_received(void);
+uint32_t net_app_version(void);  // version code the connected headset app reported, 0 if none
 void net_drop(void);  // closes the client connection; the client reconnects  // messages received from the client since it connected
 int64_t net_client_to_pc(int64_t client_time);
 int64_t net_pc_to_client(int64_t pc_time);

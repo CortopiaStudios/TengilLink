@@ -378,11 +378,11 @@ Test tools: `tools/xrtest.ps1` (fake Unity: `-Cycles`, `-Seconds`, `-Api11`, `-N
 ## 10. Unity package (distribution to other Tengil developers)
 
 `Unity/` in this repository is the package `com.cortopia.tengillink`. A project pins a release tag in `Packages/manifest.json`:
-`"com.cortopia.tengillink": "https://github.com/CortopiaStudios/TengilLink.git?path=/Unity#v0.3.0"`.
+`"com.cortopia.tengillink": "https://github.com/CortopiaStudios/TengilLink.git?path=/Unity#v0.3.1"`.
 
 * **Contents:** an editor-only assembly with one script (`Editor/TengilLink.cs`), and `Bin~` with the release build (`tlrt.dll`, `tlrt.json`, `tlserver.exe`, `tengillink.apk`; about 3 MB). Unity does not import `~` folders, and nothing reaches player builds.
 * **Opt-in per user and machine:** *Tools > TengilLink > Use for Play Mode* (EditorPrefs, off by default). When on, the script copies `Bin~` to `%LOCALAPPDATA%\TengilLink\bin\<version>` (a package update never has to replace a DLL the editor holds), sets the OpenXR selector's variables and `XR_RUNTIME_JSON` to that copy on load and before every Play, and passes Unity's own adb to the server (`TL_ADB`). Off clears them again, so play mode returns to the system runtime. `tools/unity.ps1` sets `TL_DEV=1`, which makes the package stand aside for dev builds.
-* **One version for everything:** `common/tl_version.h`. The runtime reports it to OpenXR and replaces a running server of another version. The headset app gets it as its versionCode, and the server installs the bundled app (`adb install -r -d`, uninstalling first if the signature differs) whenever the headset has another version code.
+* **One version for everything:** `common/tl_version.h`. The runtime reports it to OpenXR and replaces a running server of another version. The headset app gets it as its versionCode, and the server installs the bundled app (`adb install -r -d`, uninstalling first if the signature differs) whenever the headset has another version code. It checks when it finds the headset and on every Play, except when the connected app already reported this version in its HELLO, so a normal Play costs no adb call (a missing app is reinstalled during Play, about 2.5 s).
 * **Signing:** the headset app is signed with `quest/debug.keystore`, committed on purpose, so release builds can be made on any machine and always update each other. It must never sign anything other than TengilLink.
 * **Release:** raise `TL_VERSION` and `TL_VERSION_CODE`, run `tools/package.ps1` (builds everything, fills `Bin~`, sets the version in `package.json`), commit, tag `v<version>`, push. `tools/xrtest.ps1 -Package` tests the release build against the headset.
 * **Not yet:** an NVENC encoder for NVIDIA GPUs (the server only encodes with AMD AMF today).

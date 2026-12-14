@@ -117,7 +117,7 @@ typedef struct {
 
 typedef struct {
     uint32_t version;        // TL_PROTO_VERSION
-    uint32_t pad;
+    uint32_t app_version;    // TL_VERSION_CODE of the headset app (0 before 0.3.1)
     tl_hmd hmd;
 } tl_msg_hello;
 

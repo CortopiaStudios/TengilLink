@@ -32,6 +32,8 @@ int64_t net_pc_to_client(int64_t pc_time)
 bool net_clock_valid(void) { return g_clock.valid != 0; }
 
 static volatile LONG g_received;
+static volatile LONG g_app_version;  // reported in HELLO by the connected headset app
+uint32_t net_app_version(void) { return net_connected() ? (uint32_t)g_app_version : 0; }
 uint32_t net_received(void) { return (uint32_t)g_received; }
 
 void net_drop(void)
@@ -111,6 +113,7 @@ static void handle(uint32_t type, uint8_t *payload, uint32_t size)
         tl_msg_hello *m = (tl_msg_hello *)payload;
         if (m->version != TL_PROTO_VERSION) { srv_log("client protocol %u, expected %u", m->version, TL_PROTO_VERSION); return; }
         m->hmd.model[sizeof(m->hmd.model) - 1] = 0;
+        InterlockedExchange(&g_app_version, (LONG)m->app_version);
         srv_on_hello(&m->hmd);
         break;
     }
@@ -166,6 +169,7 @@ static DWORD WINAPI net_thread(LPVOID)
         g_clock.count = g_clock.next = 0;
         g_clock.valid = 0;
         g_received = 0;
+        g_app_version = 0;
         EnterCriticalSection(&g_send_lock);
         g_client = s;
         LeaveCriticalSection(&g_send_lock);

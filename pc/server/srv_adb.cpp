@@ -123,7 +123,7 @@ static void wake(void)
 }
 
 // Installs the headset app next to this exe (tengillink.apk, or quest\tengillink.apk in a dev build)
-// when the headset has another version. Once per headset connection; it takes about 10 s.
+// when the headset has another version (a few seconds). Checked when the headset is found, and on Play.
 static void ensure_client(void)
 {
     char apk[MAX_PATH];
@@ -192,6 +192,9 @@ static DWORD WINAPI adb_thread(LPVOID)
             play_stats = S.stats_count;
             InterlockedExchange64(&S.first_stats_time, 0);
             srv_log("app started XR: waking the headset");
+            // The headset app could have been removed or replaced since the headset was found. A connected app
+            // that reported this version needs no check; otherwise one dumpsys (about 40 ms) before the launch.
+            if (device == 1 && net_app_version() != TL_VERSION_CODE) ensure_client();
         }
         if (playing && !alive) {
             playing = false;

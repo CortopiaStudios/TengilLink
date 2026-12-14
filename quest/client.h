@@ -9,6 +9,7 @@
 #include <EGL/egl.h>
 #include <GLES3/gl3.h>
 #include "tl_proto.h"
+#include "tl_version.h"
 
 #define LOG(...) __android_log_print(ANDROID_LOG_INFO, "tengillink", __VA_ARGS__)
 
