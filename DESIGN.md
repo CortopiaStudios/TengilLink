@@ -2,7 +2,7 @@
 
 PC-to-Quest streaming for Unity editor play mode, written from scratch. It replaces Quest Link and Virtual Desktop for one job: pressing Play in the Tengil Unity project and seeing the game on a Quest 3, every time, even if the headset was asleep.
 
-Status: design reviewed 2026-12-14 (decisions in section 8). M0 to M5 implemented 2026-12-14 and checked with test tools on the PC and the Quest 3 (section 9). Not yet checked: Tengil in Unity play mode, controllers by hand. M6 (Wi-Fi) waits.
+Status: design reviewed 2026-12-14 (decisions in section 8). M0 to M5 implemented 2026-12-14, checked with test tools (section 9) and in Tengil play mode on a Quest 3 over USB (video, head and controller tracking). Not yet checked: haptics in Tengil, a worn soak. M6 (Wi-Fi) is on hold.
 
 ---
 
@@ -374,3 +374,16 @@ Lessons that shaped the code:
 * **The Quest reports 144 or 90 Hz for a moment at startup** before it settles at 72 Hz. Pacing follows the latest HELLO or REFRESH.
 
 Test tools: `tools/xrtest.ps1` (fake Unity: `-Cycles`, `-Seconds`, `-Api11`, `-NoAdb` keeps tests away from the headset), `build/nettest.exe` (fake headset), `tools/soak.ps1` (sleep, Play, check, repeated). The server writes `%LOCALAPPDATA%\TengilLink\server.log`, including a latency breakdown every 5 s and one summary line per Play. `config.txt` in the same folder holds `prox_override`, `bitrate_mbps` and `adb`. A packaged app (such as the Claude desktop app) sees a private copy of `%LOCALAPPDATA%`; `tools/logs.ps1` run from a normal terminal copies the real logs to `build/logs`, and `tools/questlog.ps1` saves the headset's log there.
+
+## 10. Unity package (distribution to other Tengil developers)
+
+`Unity/` in this repository is the package `com.cortopia.tengillink`. A project pins a release tag in `Packages/manifest.json`:
+`"com.cortopia.tengillink": "https://github.com/CortopiaStudios/TengilLink.git?path=/Unity#v0.3.0"`.
+
+* **Contents:** an editor-only assembly with one script (`Editor/TengilLink.cs`), and `Bin~` with the release build (`tlrt.dll`, `tlrt.json`, `tlserver.exe`, `tengillink.apk`; about 3 MB). Unity does not import `~` folders, and nothing reaches player builds.
+* **Opt-in per user and machine:** *Tools > TengilLink > Use for Play Mode* (EditorPrefs, off by default). When on, the script copies `Bin~` to `%LOCALAPPDATA%\TengilLink\bin\<version>` (a package update never has to replace a DLL the editor holds), sets the OpenXR selector's variables and `XR_RUNTIME_JSON` to that copy on load and before every Play, and passes Unity's own adb to the server (`TL_ADB`). Off clears them again, so play mode returns to the system runtime. `tools/unity.ps1` sets `TL_DEV=1`, which makes the package stand aside for dev builds.
+* **One version for everything:** `common/tl_version.h`. The runtime reports it to OpenXR and replaces a running server of another version. The headset app gets it as its versionCode, and the server installs the bundled app (`adb install -r -d`, uninstalling first if the signature differs) whenever the headset has another version code.
+* **Signing:** the headset app is signed with `quest/debug.keystore`, committed on purpose, so release builds can be made on any machine and always update each other. It must never sign anything other than TengilLink.
+* **Release:** raise `TL_VERSION` and `TL_VERSION_CODE`, run `tools/package.ps1` (builds everything, fills `Bin~`, sets the version in `package.json`), commit, tag `v<version>`, push. `tools/xrtest.ps1 -Package` tests the release build against the headset.
+* **Not yet:** an NVENC encoder for NVIDIA GPUs (the server only encodes with AMD AMF today).
+

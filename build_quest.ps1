@@ -41,7 +41,11 @@ Run $CLANG @(
 Copy-Item -Force "$ROOT\third_party\openxr\android\arm64-v8a\libopenxr_loader.so" $LIB
 
 # 2. APK with manifest only, then add the native libraries uncompressed
-Run "$TOOLS\aapt2.exe" @('link', '-o', "$OUT\unsigned.apk", '--manifest', "$ROOT\quest\AndroidManifest.xml", '-I', $ANDROID)
+# The version comes from common\tl_version.h, so the server can tell whether the headset has this build.
+$ver = Get-Content "$ROOT\common\tl_version.h" -Raw
+$VERSION_NAME = [regex]::Match($ver, '#define TL_VERSION "([^"]+)"').Groups[1].Value
+$VERSION_CODE = [regex]::Match($ver, '#define TL_VERSION_CODE (\d+)').Groups[1].Value
+Run "$TOOLS\aapt2.exe" @('link', '-o', "$OUT\unsigned.apk", '--manifest', "$ROOT\quest\AndroidManifest.xml", '--version-code', $VERSION_CODE, '--version-name', $VERSION_NAME, '--replace-version', '-I', $ANDROID)
 Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
 $zip = [IO.Compression.ZipFile]::Open("$OUT\unsigned.apk", 'Update')
 try {

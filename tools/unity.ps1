@@ -19,6 +19,7 @@ if (-not (Test-Path $json)) { throw "$json not found: run build.bat first" }
 $env:OTHER_XR_RUNTIME_JSON = $json
 $env:XR_SELECTED_RUNTIME_JSON = $json
 $env:XR_RUNTIME_JSON = $json
+$env:TL_DEV = '1'  # the TengilLink Unity package, if installed, then leaves these alone
 Start-Process -FilePath $Editor -ArgumentList @('-projectPath', "`"$Project`"")
 Write-Host "Unity started with play-mode runtime $json"
 Write-Host "In Project Settings > XR Plug-in Management > OpenXR, Play Mode OpenXR Runtime shows it as 'Other' (preselected)."

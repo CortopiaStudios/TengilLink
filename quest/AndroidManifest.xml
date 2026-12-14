@@ -1,8 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- versionCode and versionName are set by build_quest.ps1 from common/tl_version.h. -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.cortopia.tengillink"
-    android:versionCode="2"
-    android:versionName="0.2.0"
     android:installLocation="auto">
 
     <uses-sdk android:minSdkVersion="32" android:targetSdkVersion="32" />

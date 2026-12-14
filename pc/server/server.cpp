@@ -627,6 +627,7 @@ static bool shm_create(void)
     memset(S.shm, 0, sizeof(*S.shm));
     S.shm->version = TL_SHM_VERSION;
     S.shm->server_pid = GetCurrentProcessId();
+    S.shm->server_version = TL_VERSION_CODE;
     S.frame_event = CreateEventW(NULL, FALSE, FALSE, TL_EVENT_FRAME);
     return S.frame_event != NULL;
 }
@@ -656,7 +657,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmd, int show)
     char path[MAX_PATH];
     srv_data_path(path, "server.log");
     g_log = _fsopen(path, "a", _SH_DENYWR);
-    srv_log("tlserver starting (pid %lu)", GetCurrentProcessId());
+    srv_log("tlserver %s starting (pid %lu)", TL_VERSION, GetCurrentProcessId());
 
     S.quit_event = CreateEventW(NULL, TRUE, FALSE, TL_EVENT_QUIT);
     timeBeginPeriod(1);

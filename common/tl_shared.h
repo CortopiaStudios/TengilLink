@@ -9,6 +9,7 @@
 #include <windows.h>
 #include <string.h>
 #include "tl_proto.h"
+#include "tl_version.h"
 
 #define TL_SHM_NAME     L"Local\\TengilLink.shm"
 #define TL_EVENT_FRAME  L"Local\\TengilLink.frame"   // runtime -> server: new frame in a slot
@@ -33,7 +34,7 @@ typedef struct {
     uint32_t magic;
     uint32_t version;
     uint32_t server_pid;
-    uint32_t pad0;
+    uint32_t server_version;  // TL_VERSION_CODE of the server; the runtime replaces a server of another version
 
     // Written by the server.
     volatile LONG generation;        // bumped whenever slots and fence are recreated

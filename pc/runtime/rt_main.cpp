@@ -7,7 +7,7 @@
 RT g;
 
 #define RT_RUNTIME_NAME "TengilLink"
-#define RT_RUNTIME_VERSION XR_MAKE_VERSION(0, 1, 0)
+#define RT_RUNTIME_VERSION XR_MAKE_VERSION(TL_VERSION_MAJOR, TL_VERSION_MINOR, TL_VERSION_PATCH)
 
 // --- logging -----------------------------------------------------------------
 
@@ -75,8 +75,26 @@ static bool shm_open(void)
         g.shm_map = NULL;
         return false;
     }
+    if (g.shm->server_version != TL_VERSION_CODE) {
+        // A server left running from another TengilLink version (for example before a package update):
+        // ask it to exit, so the caller starts the one next to this DLL.
+        rt_log("server is version %u, this runtime %u: replacing it", g.shm->server_version, TL_VERSION_CODE);
+        UnmapViewOfFile(g.shm);
+        CloseHandle(g.shm_map);
+        g.shm = NULL;
+        g.shm_map = NULL;
+        HANDLE q = OpenEventW(EVENT_MODIFY_STATE, FALSE, TL_EVENT_QUIT);
+        if (q) { SetEvent(q); CloseHandle(q); }
+        for (int i = 0; i < 100; i++) {
+            HANDLE m = OpenMutexW(SYNCHRONIZE, FALSE, TL_MUTEX_SERVER);
+            if (!m) break;
+            CloseHandle(m);
+            Sleep(50);
+        }
+        return false;
+    }
     g.frame_event = OpenEventW(EVENT_MODIFY_STATE, FALSE, TL_EVENT_FRAME);
-    rt_log("connected to server (pid %u)", g.shm->server_pid);
+    rt_log("connected to server (pid %u, version %s)", g.shm->server_pid, TL_VERSION);
     return true;
 }
 

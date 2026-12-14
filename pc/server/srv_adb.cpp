@@ -122,6 +122,41 @@ static void wake(void)
     step("start client", "shell am start -n " PACKAGE "/android.app.NativeActivity");
 }
 
+// Installs the headset app next to this exe (tengillink.apk, or quest\tengillink.apk in a dev build)
+// when the headset has another version. Once per headset connection; it takes about 10 s.
+static void ensure_client(void)
+{
+    char apk[MAX_PATH];
+    DWORD n = GetModuleFileNameA(NULL, apk, MAX_PATH);
+    char *slash = n && n < MAX_PATH ? strrchr(apk, '\\') : NULL;
+    if (!slash) return;
+    strcpy(slash + 1, "tengillink.apk");
+    if (GetFileAttributesA(apk) == INVALID_FILE_ATTRIBUTES) strcpy(slash + 1, "quest\\tengillink.apk");
+    if (GetFileAttributesA(apk) == INVALID_FILE_ATTRIBUTES) return;
+
+    char out[1024];
+    adb_run("shell \"dumpsys package " PACKAGE " | grep -m1 versionCode=\"", out, sizeof(out), 5000);
+    const char *v = strstr(out, "versionCode=");
+    int installed = v ? atoi(v + 12) : 0;
+    if (installed == TL_VERSION_CODE) return;
+    if (installed) srv_log("headset app is version code %d, installing %d", installed, TL_VERSION_CODE);
+    else srv_log("headset app not installed, installing version code %d", TL_VERSION_CODE);
+
+    char args[MAX_PATH + 32];
+    snprintf(args, sizeof(args), "install -r -d \"%s\"", apk);
+    int code = adb_run(args, out, sizeof(out), 120000);
+    if (strstr(out, "INSTALL_FAILED_UPDATE_INCOMPATIBLE")) {  // signed with another key: only a fresh install works
+        srv_log("headset app was signed with another key: uninstalling it first");
+        step("uninstall", "uninstall " PACKAGE);
+        code = adb_run(args, out, sizeof(out), 120000);
+    }
+    char *failure = strstr(out, "Failure");  // adb install prints its progress first
+    if (code == 0 && !failure) { srv_log("headset app installed"); return; }
+    char *why = failure ? failure : out;
+    why[strcspn(why, "\r\n")] = 0;
+    srv_log("headset app install failed (%d): %s", code, why);
+}
+
 static void prox_restore(void)
 {
     if (!g_prox_applied) return;
@@ -168,12 +203,13 @@ static DWORD WINAPI adb_thread(LPVOID)
         }
 
         // Keep the tunnel while nothing is connected (adb loses it on replug, reboot or adbd restart).
-        if (!net_connected() && now >= next_reverse) {
+        if ((device == -1 || !net_connected()) && now >= next_reverse) {
             next_reverse = now + 2000000000ll;
             int code = adb_run(reverse, out, sizeof(out), 5000);
             int d = code == 0;
             if (d != device) {
                 out[strcspn(out, "\r\n")] = 0;
+                if (d) ensure_client();
                 if (d) srv_log("adb: headset found, reverse tunnel on port %d", TL_TCP_PORT);
                 else srv_log("adb: no headset (%s)", out);
             }
