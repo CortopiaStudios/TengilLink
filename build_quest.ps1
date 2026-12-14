@@ -32,10 +32,10 @@ New-Item -ItemType Directory -Force $LIB | Out-Null
 Run $CLANG @(
     '--target=aarch64-linux-android32', '-std=c11', '-O2', '-g', '-fPIC', '-shared',
     '-Wall', '-Wextra', '-Werror', '-Wno-unused-parameter', '-Wno-missing-field-initializers',
-    "-I$ROOT\third_party\openxr\include", "-I$GLUE",
-    "$ROOT\quest\main.c", "$GLUE\android_native_app_glue.c",
+    "-I$ROOT\third_party\openxr\include", "-I$ROOT\common", "-I$GLUE",
+    "$ROOT\quest\main.c", "$ROOT\quest\net.c", "$ROOT\quest\dec.c", "$GLUE\android_native_app_glue.c",
     "-L$ROOT\third_party\openxr\android\arm64-v8a",
-    '-lopenxr_loader', '-landroid', '-llog', '-lEGL', '-lGLESv3', '-lm',
+    '-lopenxr_loader', '-landroid', '-llog', '-lEGL', '-lGLESv3', '-lmediandk', '-lnativewindow', '-lm',
     '-u', 'ANativeActivity_onCreate', '-Wl,--no-undefined', '-Wl,-z,max-page-size=16384',
     '-o', "$LIB\libtengillink.so")
 Copy-Item -Force "$ROOT\third_party\openxr\android\arm64-v8a\libopenxr_loader.so" $LIB

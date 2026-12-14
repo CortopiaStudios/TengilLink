@@ -1,0 +1,232 @@
+// adb: keeps the `adb reverse` tunnel up, wakes the headset when Play is pressed, and retries
+// (the watchdog) while the app plays and the headset shows nothing. DESIGN.md section 5.
+
+#include "srv.h"
+#include "srv_net.h"
+
+static char g_adb[MAX_PATH];
+
+// Runs `adb <args>`; returns its exit code, or -1. Output (stdout and stderr) goes to out if given.
+int adb_run(const char *args, char *out, int out_size, DWORD timeout_ms)
+{
+    if (out && out_size) out[0] = 0;
+    SECURITY_ATTRIBUTES sa = { sizeof(sa), NULL, TRUE };
+    HANDLE rd = NULL, wr = NULL;
+    if (!CreatePipe(&rd, &wr, &sa, 1 << 16)) return -1;
+    SetHandleInformation(rd, HANDLE_FLAG_INHERIT, 0);
+    STARTUPINFOA si = { sizeof(si) };
+    si.dwFlags = STARTF_USESTDHANDLES;
+    si.hStdOutput = wr;
+    si.hStdError = wr;
+    si.hStdInput = NULL;
+    PROCESS_INFORMATION pi = {};
+    char cmd[1024];
+    snprintf(cmd, sizeof(cmd), "\"%s\" %s", g_adb, args);
+    BOOL ok = CreateProcessA(NULL, cmd, NULL, NULL, TRUE, CREATE_NO_WINDOW, NULL, NULL, &si, &pi);
+    CloseHandle(wr);
+    if (!ok) { CloseHandle(rd); return -1; }
+    int used = 0;
+    char tmp[512];
+    DWORD n;
+    DWORD start = GetTickCount();
+    for (;;) {
+        DWORD avail = 0;
+        if (PeekNamedPipe(rd, NULL, 0, NULL, &avail, NULL) && avail) {
+            if (!ReadFile(rd, tmp, sizeof(tmp), &n, NULL) || !n) break;
+            if (out && used < out_size - 1) {
+                int c = (int)n < out_size - 1 - used ? (int)n : out_size - 1 - used;
+                memcpy(out + used, tmp, c);
+                used += c;
+                out[used] = 0;
+            }
+            continue;
+        }
+        if (WaitForSingleObject(pi.hProcess, 10) == WAIT_OBJECT_0) {
+            while (PeekNamedPipe(rd, NULL, 0, NULL, &avail, NULL) && avail && ReadFile(rd, tmp, sizeof(tmp), &n, NULL) && n) {
+                if (out && used < out_size - 1) {
+                    int c = (int)n < out_size - 1 - used ? (int)n : out_size - 1 - used;
+                    memcpy(out + used, tmp, c);
+                    used += c;
+                    out[used] = 0;
+                }
+            }
+            break;
+        }
+        if (GetTickCount() - start > timeout_ms) { TerminateProcess(pi.hProcess, 1); break; }
+    }
+    DWORD code = (DWORD)-1;
+    GetExitCodeProcess(pi.hProcess, &code);
+    CloseHandle(pi.hProcess);
+    CloseHandle(pi.hThread);
+    CloseHandle(rd);
+    return (int)code;
+}
+
+#define PACKAGE "com.cortopia.tengillink"
+#define WAKE_INTERVAL_NS 10000000000ll
+#define WAKE_ATTEMPTS 6
+
+static bool g_prox_applied;
+static HANDLE g_thread;
+
+static bool runtime_alive(void)
+{
+    DWORD pid = (DWORD)S.shm->runtime_pid;
+    if (!pid) return false;
+    HANDLE h = OpenProcess(SYNCHRONIZE, FALSE, pid);
+    bool alive = h && WaitForSingleObject(h, 0) == WAIT_TIMEOUT;
+    if (h) CloseHandle(h);
+    if (!alive) {  // the app died without xrDestroyInstance
+        srv_log("runtime process %lu is gone", pid);
+        InterlockedExchange(&S.shm->session_running, 0);
+        InterlockedCompareExchange(&S.shm->runtime_pid, 0, (LONG)pid);
+    }
+    return alive;
+}
+
+// The headset is showing our frames: it reported one in the last 2 s.
+static bool headset_showing(void)
+{
+    return S.client_ready && tl_now_ns() - S.last_stats_time < 2000000000ll;
+}
+
+static void step(const char *what, const char *args)
+{
+    char out[1024];
+    int code = adb_run(args, out, sizeof(out), 8000);
+    out[strcspn(out, "\r\n")] = 0;
+    srv_log("adb: %s -> %d%s%s", what, code, out[0] ? ": " : "", out);
+}
+
+// Wakes the headset and brings the client to the front. When the client is already connected it only
+// wakes the display: `am start` on a running client makes Horizon OS restart its XR session.
+static void wake(void)
+{
+    char reverse[64];
+    snprintf(reverse, sizeof(reverse), "reverse tcp:%d tcp:%d", TL_TCP_PORT, TL_TCP_PORT);
+    step("wake", "shell input keyevent KEYCODE_WAKEUP");
+    // Only when the client is in front and showing frames is am start skipped: on a running session it
+    // restarts XR. Connected is not enough, the client may sit behind Home with its session stopped.
+    if (headset_showing()) {
+        if (S.prox_override) {
+            step("prox_close", "shell am broadcast -a com.oculus.vrpowermanager.prox_close");
+            g_prox_applied = true;
+        }
+        return;
+    }
+    if (S.prox_override) {
+        step("prox_close", "shell am broadcast -a com.oculus.vrpowermanager.prox_close");
+        g_prox_applied = true;
+    }
+    step("reverse", reverse);
+    step("start client", "shell am start -n " PACKAGE "/android.app.NativeActivity");
+}
+
+static void prox_restore(void)
+{
+    if (!g_prox_applied) return;
+    step("automation_disable", "shell am broadcast -a com.oculus.vrpowermanager.automation_disable");
+    g_prox_applied = false;
+}
+
+static DWORD WINAPI adb_thread(LPVOID)
+{
+    char out[4096];
+    char reverse[64];
+    snprintf(reverse, sizeof(reverse), "reverse tcp:%d tcp:%d", TL_TCP_PORT, TL_TCP_PORT);
+    int device = -1;  // unknown
+    LONG seen_instance = 0;  // the runtime usually starts this server, so its instance may predate this thread
+    bool playing = false;
+    int attempts = 0;
+    int64_t next_wake = 0, next_reverse = 0, play_start = 0;
+    LONG play_stats = 0;
+    uint32_t last_rx = 0;
+    int64_t last_rx_time = 0;
+    while (!S.quit) {
+        int64_t now = tl_now_ns();
+        bool alive = runtime_alive();
+
+        // A new xrCreateInstance means Play was pressed: wake the headset now, whatever state it is in.
+        LONG seq = S.shm->instance_seq;
+        if (seq != seen_instance && alive) {
+            seen_instance = seq;
+            playing = true;
+            attempts = 0;
+            next_wake = now;
+            play_start = now;
+            play_stats = S.stats_count;
+            InterlockedExchange64(&S.first_stats_time, 0);
+            srv_log("app started XR: waking the headset");
+        }
+        if (playing && !alive) {
+            playing = false;
+            int64_t first = S.first_stats_time;
+            // One line per Play, for tools/soak.ps1 and for reading the log.
+            if (first) srv_log("app stopped XR: headset showed %ld frames, first %.0f ms after Play", S.stats_count - play_stats, (first - play_start) / 1e6);
+            else srv_log("app stopped XR: headset showed no frames");
+            prox_restore();
+        }
+
+        // Keep the tunnel while nothing is connected (adb loses it on replug, reboot or adbd restart).
+        if (!net_connected() && now >= next_reverse) {
+            next_reverse = now + 2000000000ll;
+            int code = adb_run(reverse, out, sizeof(out), 5000);
+            int d = code == 0;
+            if (d != device) {
+                out[strcspn(out, "\r\n")] = 0;
+                if (d) srv_log("adb: headset found, reverse tunnel on port %d", TL_TCP_PORT);
+                else srv_log("adb: no headset (%s)", out);
+            }
+            device = d;
+        }
+
+        // The client answers pings twice a second whatever it shows, so silence means the link back is stuck.
+        // Seen on a long-running client: video still arrived, but nothing came back after HELLO. A fresh client fixes it.
+        uint32_t rx = net_received();
+        if (!net_connected() || rx != last_rx) { last_rx = rx; last_rx_time = now; }
+        else if (now - last_rx_time > 3000000000ll && device == 1) {
+            srv_log("headset connected but silent for 3 s: restarting the client");
+            net_drop();
+            step("stop client", "shell am force-stop " PACKAGE);
+            step("reverse", reverse);
+            step("start client", "shell am start -n " PACKAGE "/android.app.NativeActivity");
+            last_rx_time = now + 10000000000ll;  // give the restart time before judging again
+        }
+
+        // Watchdog: while the app plays and the headset does not show frames, retry the wake sequence.
+        if (playing && device == 1 && now >= next_wake && (attempts == 0 || !headset_showing())) {
+            if (attempts < WAKE_ATTEMPTS) {
+                srv_log("wake attempt %d of %d", attempts + 1, WAKE_ATTEMPTS);
+                wake();
+                attempts++;
+                next_wake = now + WAKE_INTERVAL_NS;
+                if (attempts == WAKE_ATTEMPTS) srv_log("headset not responding: giving up until the next Play");
+            }
+        }
+        if (headset_showing()) attempts = attempts ? 1 : 0;  // a later sleep during the same Play gets fresh attempts
+
+        for (int i = 0; i < 2 && !S.quit; i++) Sleep(50);
+    }
+    return 0;
+}
+
+void adb_start(void)
+{
+    char off[8];
+    if (GetEnvironmentVariableA("TL_NO_ADB", off, sizeof(off)) && off[0] == '1') { srv_log("adb: off (TL_NO_ADB=1)"); return; }
+    if (S.adb_path[0]) snprintf(g_adb, sizeof(g_adb), "%s", S.adb_path);
+    else {
+        DWORD n = GetEnvironmentVariableA("TL_ADB", g_adb, MAX_PATH);
+        if (!n || n >= MAX_PATH)
+            strcpy(g_adb, "C:\\Program Files\\Unity\\Hub\\Editor\\6000.6.12f1\\Editor\\Data\\PlaybackEngines\\AndroidPlayer\\SDK\\platform-tools\\adb.exe");
+    }
+    if (GetFileAttributesA(g_adb) == INVALID_FILE_ATTRIBUTES) { srv_log("adb not found at %s (set adb= in config.txt)", g_adb); return; }
+    srv_log("adb: %s", g_adb);
+    g_thread = CreateThread(NULL, 0, adb_thread, NULL, 0, NULL);
+}
+
+void adb_stop(void)
+{
+    if (g_thread) { WaitForSingleObject(g_thread, 10000); CloseHandle(g_thread); g_thread = NULL; }
+    prox_restore();
+}

@@ -2,7 +2,7 @@
 
 PC-to-Quest streaming for Unity editor play mode, written from scratch. It replaces Quest Link and Virtual Desktop for one job: pressing Play in the Tengil Unity project and seeing the game on a Quest 3, every time, even if the headset was asleep.
 
-Status: design reviewed 2026-12-14 (decisions in section 8). M0 (bootstrap) done 2026-12-14. M1 is next.
+Status: design reviewed 2026-12-14 (decisions in section 8). M0 to M5 implemented 2026-12-14 and checked with test tools on the PC and the Quest 3 (section 9). Not yet checked: Tengil in Unity play mode, controllers by hand. M6 (Wi-Fi) waits.
 
 ---
 
@@ -74,8 +74,8 @@ The cost is one IPC boundary. It is kept to one fixed-layout shared-memory struc
 Three ways to select it, most preferred first:
 
 1. **Unity's Play Mode OpenXR Runtime dropdown.** `tools/register.ps1` (needs admin once) adds the JSON path as a `DWORD 0` value under `HKLM\SOFTWARE\Khronos\OpenXR\1\AvailableRuntimes`. "TengilLink" then appears in *Project Settings → XR Plug-in Management → OpenXR → Play Mode OpenXR Runtime*. The choice is stored per user, so the project files do not change.
-2. **`XR_RUNTIME_JSON`** in the environment of the process that starts Unity. `tools/unity.ps1` sets it and starts `Unity.exe -projectPath ...`. No admin rights are needed.
-3. **System default.** `tools/activate.ps1` and `tools/deactivate.ps1` swap `HKLM\...\ActiveRuntime`. The previous value (Virtual Desktop today) is saved to a file and restored. This is for standalone Tengil builds.
+2. **Environment of the process that starts Unity.** `tools/unity.ps1` starts `Unity.exe -projectPath ...` with no admin rights. A plain `XR_RUNTIME_JSON` does not work: on entering play mode, Unity's runtime selector sets `XR_RUNTIME_JSON` itself ("System Default" sets it to empty). The script therefore sets the selector's own variables: `OTHER_XR_RUNTIME_JSON` adds TengilLink as the "Other" entry of the dropdown, and `XR_SELECTED_RUNTIME_JSON` preselects it. The selector only hooks Play once its settings page has been drawn in the editor session, so the script also sets `XR_RUNTIME_JSON` for Play before that.
+3. **System default.** `tools/activate.ps1` (admin) sets `HKLM\...\ActiveRuntime` and saves the previous value (Virtual Desktop today) to `%LOCALAPPDATA%\TengilLink\previous_active_runtime.txt`. `tools/activate.ps1 -Restore` puts it back. This is for standalone Tengil builds.
 
 **Dev iteration trick:** the loader reads the manifest at each `xrCreateInstance`. The build script copies the DLL to `tlrt_<buildnumber>.dll` and rewrites `library_path`. A rebuilt runtime is then picked up on the next press of Play, even if the editor still holds the old DLL.
 
@@ -148,7 +148,7 @@ Source: Unity MockRuntime (`mock_api.cpp`, `mock_loader.cpp`, `Extensions/`) and
 
 **Binding resolver:** one static table maps component paths (`/user/hand/left/input/trigger/value`, `.../squeeze/value`, `.../thumbstick`, `.../x/click`, `.../grip/pose`, `.../aim/pose`, `.../output/haptic`, ...) to a field in `struct tl_input`. Each action holds a short list of resolved fields per subaction path, and the action state combines them by max or OR. There is no generic "binding graph".
 
-**API version:** the runtime reports `1.0` at first. If Unity 1.18 asks for 1.1 and does not fall back, the few 1.1 additions (`xrLocateSpaces`, the 1.1 struct types) are added. This is one of the first things M1 checks.
+**API version:** Unity's OpenXR package 1.18.1 can request 1.1 (`OpenXRApiVersion.Current` is 1.1.54, and features may ask for it). The runtime negotiates 1.1 with the loader, and accepts instances for 1.0 and 1.1. For 1.1 it adds `xrLocateSpaces` and the `LOCAL_FLOOR` reference space. `xrtest --api11` checks both paths.
 
 **Session state machine:** `IDLE → READY → SYNCHRONIZED → VISIBLE → FOCUSED` on `xrBeginSession` and the first frames. Then it **stays FOCUSED** regardless of headset state. `STOPPING`, `LOSS_PENDING` and `EXITING` are only produced by `xrRequestExitSession` or `xrDestroyInstance`, never by a disconnect. This matches what the Unity OpenXR lifecycle feature expects for a normal run. An optional setting (`unfocus_when_headset_off`) moves to VISIBLE while the headset is off, for anyone who wants Unity's focus events.
 
@@ -253,7 +253,7 @@ The rules:
 
 **Interaction with the existing Tengil editor tools.** `WakeHeadsetOnPlay.cs` (branch `feature/wake-headset-on-play`) does part of step 3 from the Unity side. With TengilLink selected, it becomes redundant. All the commands are idempotent, so running both does no harm, but the Tengil script should skip its work when the play-mode runtime is TengilLink, to avoid duplicate prox overrides. That change belongs in the Tengil repository, not here.
 
-**Not yet known (checked in M5):** whether Horizon OS keeps a paused immersive app's process alive through a deep sleep, whether `KEYCODE_WAKEUP` alone ends the "put on headset" state when `prox_close` is not used, and whether `svc power stayon usb` is respected on Quest.
+**Found in M5** (details in section 9): `am start` on a client that is already running makes Horizon OS restart its XR session, so while the client is showing frames the wake sequence sends only `KEYCODE_WAKEUP` (and `prox_close` if enabled). Connected is not enough: a client behind Home keeps its connection with its session stopped, and needs `am start` to come to the front. Without the hand-tracking entry in the manifest, Horizon OS blocks the launch with a "controllers required" dialog while the controllers sleep. With nobody wearing the headset, the Guardian dialog takes focus a few seconds after a wake and pauses the session. That is expected, and it ends when someone puts the headset on. Still open: `svc power stayon usb`.
 
 ---
 
@@ -264,12 +264,12 @@ TengilLink/
   DESIGN.md
   build.bat                 PC: runtime + server (cl.exe directly, no CMake)
   build_quest.ps1           Quest: clang → .so, aapt2, zip, zipalign, apksigner
-  common/tl_proto.h         wire structs, shared by both sides
-  pc/runtime/               tlrt.dll, tlrt.json
-  pc/server/                tlserver.exe
-  quest/                    main.c, AndroidManifest.xml
+  common/                   tl_proto.h (wire structs), tl_shared.h (runtime-server shared memory), tl_math.h
+  pc/runtime/               tlrt.dll: rt_main, rt_session, rt_d3d12, rt_input
+  pc/server/                tlserver.exe: server (slots, preview, pacing data), srv_net, srv_encode (AMF), srv_adb
+  quest/                    main.c (OpenXR, render, input), net.c, dec.c (MediaCodec), AndroidManifest.xml
   third_party/              OpenXR headers, AMF headers, Android OpenXR loader .so (vendored, pinned)
-  tools/                    register.ps1, unity.ps1, activate.ps1, deactivate.ps1, adb.ps1
+  tools/                    register.ps1, unity.ps1, activate.ps1, xrtest (fake Unity), nettest (fake headset), soak.ps1
 ```
 
 **Build approach:** plain scripts that call the compilers directly. There are about 15 source files in total, which does not justify CMake. The Windows script calls `vcvars64.bat` and then `cl` / `link`. The Quest script calls the NDK's `aarch64-linux-android32-clang`, then `aapt2 link` against `android.jar`, adds `lib/arm64-v8a/*.so` to the APK, and runs `zipalign` and `apksigner`. There is no Gradle. Every tool path is set in one variable at the top of each script.
@@ -345,3 +345,32 @@ Decisions from the review (2026-12-14):
 2. **Default refresh rate:** 72 Hz. 90 Hz becomes an option only after the M5 encoder and latency measurements.
 3. **`prox_override`:** off by default, because it changes headset-wide behavior. It is turned on per machine in the server config.
 4. **Identifiers:** package name `com.cortopia.tengillink`, TCP port `9757`, UDP beacon port `9758`.
+
+## 9. Implementation notes and measurements (2026-12-14)
+
+Measured on this PC (Radeon 890M) and the Quest 3 over USB, with `xrtest` standing in for Unity:
+
+| What | Result |
+|---|---|
+| Runtime lifecycle | 20 of 20 create/run/destroy cycles pass at 72 Hz. OpenXR 1.0 and 1.1 instances. |
+| AMF HEVC encode, 3360x1760 | 6 to 7 ms per frame including the RGBA to NV12 conversion. The test pattern is about 2 KB per frame; real content needs the 100 Mbps budget. |
+| USB transport (`adb reverse`) | 4 to 7 ms from "encoded" to "received" |
+| Quest decode | 5 to 6 ms (Qualcomm `c2.qti.hevc.decoder`, low-latency keys set) |
+| Wake to photon (runtime's `latency_ns`) | about 50 ms, measured continuously from STATS and fed into `predictedDisplayTime` |
+| Headset frame rate | 72/72, zero stale frames (VrApi) |
+| Picture check | The client reads back pixels: left marker 254,2,0, right marker 0,1,253, gray bar 191,191,191 (sent as 191). The eyes are not swapped, the picture is the right way up, and the sRGB round trip is lossless. |
+| Clock sync and prediction | `nettest` (fake headset with its clock 5 s off, head moving at 1 m/s): the eye poses of the app's frames match the head position at their display time to within 0.1 mm |
+| Wake-on-Play from sleep | first frame on the headset 0.4 to 0.8 s after Play, including after the client app was killed |
+| Soak, 50 cycles unworn (`soak.ps1`: sleep, Play 8 s, Stop; every 5th cycle the app is killed, every 10th sleeps 60 s) | Frames reached the headset in 49 of 50 cycles: median 0.45 s after Play, 0.9 to 1.2 s with the app killed, 3 s once. Unworn, the Guardian dialog then takes focus, so 19 cycles showed fewer than 20 frames. One cycle (app killed) showed none. A worn soak is still to do. |
+| Controllers and haptics (PC round trip) | trigger 0.5 from the fake headset reads 0.50 in the app; haptic pulses from the app arrive at the fake headset for the right hand |
+
+Lessons that shaped the code:
+
+* **MediaCodec async callbacks must not call back into the codec.** The NDK runs them on the codec's looper; `releaseOutputBuffer` from inside `onAsyncOutputAvailable` deadlocks on the first frame. The callback queues the index, and a small output thread releases it.
+* **HELLO must not wait for valid views.** Not worn, the headset may never report valid eye poses. The client sends HELLO at once with guessed eye poses and sends it again with real ones. A refresh rate change also re-sends it, so the PC never paces at a stale rate.
+* **`am start` is only for a client that is not showing frames** (see section 5).
+* **After Stop the client stays open** so the next Play is fast (about 0.5 s to the first frame). The server then marks its frames `TL_FRAME_IDLE`, and the client shows a waiting screen instead of the test pattern: a dark room fixed in the tracking space, with a faint horizon and a floor grid. The same screen shows before any video and when the PC goes quiet for 2 s. The test pattern is sent to the headset as a link check but shown there only with `test_pattern=1` in `config.txt`. The server window (both eyes and the stream rate) is hidden unless `preview=1`.
+* **`android_main` can run twice in one process.** `am start` on a running client made Horizon OS recreate the activity in the same process. A second network thread then took over the shared socket while the first kept reading video: video arrived, but nothing from the headset reached the PC (no tracking in Unity). The network thread now starts once per process, and the decoder forgets GL objects from the old EGL context. As a safety net the server restarts a client that is connected but silent for 3 s (it answers pings twice a second whatever it shows), and logs a `stream:` line every 5 s with the bitrate and the number of messages that came back.
+* **The Quest reports 144 or 90 Hz for a moment at startup** before it settles at 72 Hz. Pacing follows the latest HELLO or REFRESH.
+
+Test tools: `tools/xrtest.ps1` (fake Unity: `-Cycles`, `-Seconds`, `-Api11`, `-NoAdb` keeps tests away from the headset), `build/nettest.exe` (fake headset), `tools/soak.ps1` (sleep, Play, check, repeated). The server writes `%LOCALAPPDATA%\TengilLink\server.log`, including a latency breakdown every 5 s and one summary line per Play. `config.txt` in the same folder holds `prox_override`, `bitrate_mbps` and `adb`. A packaged app (such as the Claude desktop app) sees a private copy of `%LOCALAPPDATA%`; `tools/logs.ps1` run from a normal terminal copies the real logs to `build/logs`, and `tools/questlog.ps1` saves the headset's log there.
