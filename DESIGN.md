@@ -2,7 +2,7 @@
 
 PC-to-Quest streaming for Unity editor play mode, written from scratch. It replaces Quest Link and Virtual Desktop for one job: pressing Play in the Tengil Unity project and seeing the game on a Quest 3, every time, even if the headset was asleep.
 
-Status: design reviewed 2026-12-14 (decisions in section 8). No app code exists yet. M0 is next.
+Status: design reviewed 2026-12-14 (decisions in section 8). M0 (bootstrap) done 2026-12-14. M1 is next.
 
 ---
 
@@ -66,7 +66,7 @@ The cost is one IPC boundary. It is kept to one fixed-layout shared-memory struc
   "file_format_version": "1.0.0",
   "runtime": {
     "name": "TengilLink",
-    "library_path": "tlrt.dll"
+    "library_path": "./tlrt.dll"
   }
 }
 ```
