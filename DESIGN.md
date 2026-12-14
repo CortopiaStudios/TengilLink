@@ -2,7 +2,7 @@
 
 PC-to-Quest streaming for Unity editor play mode, written from scratch. It replaces Quest Link and Virtual Desktop for one job: pressing Play in the Tengil Unity project and seeing the game on a Quest 3, every time, even if the headset was asleep.
 
-Status: design only. No app code exists yet. M1 starts after this document is reviewed.
+Status: design reviewed 2026-12-14 (decisions in section 8). No app code exists yet. M0 is next.
 
 ---
 
@@ -339,9 +339,9 @@ Estimates assume one developer who knows C/C++ and graphics, working full days. 
 | R11 | **Space mapping:** Unity's Floor origin uses STAGE when available. The client's STAGE can change after a boundary reset. | The client sends its stage-to-local transform and a "recentered" counter. The runtime raises `XrEventDataReferenceSpaceChangePending` when the counter changes. |
 | R12 | **adb tunnel jitter** under load (Unity's own adb calls, logcat). | Measure in M3. If needed, use a USB network interface (RNDIS) or plain Wi-Fi as the fallback. |
 
-Open questions for review:
+Decisions from the review (2026-12-14):
 
-1. Should the server start with Windows (tray app), or only on demand from the runtime? The plan says on demand.
-2. Should the default refresh be 72 Hz until M5 measurements are in?
-3. Should `prox_override` be on by default? The plan says off, because it changes headset-wide behavior.
-4. Package name `com.cortopia.tengillink` and port `9757`: are they OK?
+1. **Server start:** on demand. The runtime launches `tlserver.exe` at `xrCreateInstance`. It does not start with Windows and has no tray app.
+2. **Default refresh rate:** 72 Hz. 90 Hz becomes an option only after the M5 encoder and latency measurements.
+3. **`prox_override`:** off by default, because it changes headset-wide behavior. It is turned on per machine in the server config.
+4. **Identifiers:** package name `com.cortopia.tengillink`, TCP port `9757`, UDP beacon port `9758`.
