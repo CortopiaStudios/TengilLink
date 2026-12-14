@@ -1,5 +1,5 @@
 // Video encoder: AMD AMF, HEVC, ultra-low-latency, infinite GOP (IDR only on request).
-// The 4 functions in srv_encode.h are the whole interface, so an NVENC backend can sit behind them later.
+// The enc_* functions at the end pick AMF or NVENC (srv_nvenc.cpp) by the GPU's vendor.
 
 #pragma warning(push)
 #pragma warning(disable : 4100 4189 4244 4245 4458 4505 4530 4996)
@@ -25,9 +25,9 @@ static struct {
     size_t out_cap;
 } E;
 
-#define AMF_CHECK(call) do { AMF_RESULT r_ = (call); if (r_ != AMF_OK) { srv_log("AMF %s failed: %d", #call, (int)r_); enc_close(); return false; } } while (0)
+#define AMF_CHECK(call) do { AMF_RESULT r_ = (call); if (r_ != AMF_OK) { srv_log("AMF %s failed: %d", #call, (int)r_); amf_close(); return false; } } while (0)
 
-void enc_close(void)
+void amf_close(void)
 {
     if (E.enc) { E.enc->Terminate(); E.enc->Release(); E.enc = NULL; }
     if (E.conv) { E.conv->Terminate(); E.conv->Release(); E.conv = NULL; }
@@ -35,9 +35,9 @@ void enc_close(void)
     E.width = E.height = 0;
 }
 
-bool enc_open(uint32_t width, uint32_t height, float fps, uint32_t bitrate)
+bool amf_open(uint32_t width, uint32_t height, float fps, uint32_t bitrate)
 {
-    enc_close();
+    amf_close();
     if (!E.dll) {
         E.dll = LoadLibraryW(AMF_DLL_NAME);
         if (!E.dll) { srv_log("%ls not found: no AMD encoder", AMF_DLL_NAME); return false; }
@@ -83,9 +83,9 @@ bool enc_open(uint32_t width, uint32_t height, float fps, uint32_t bitrate)
     return true;
 }
 
-bool enc_is_open(void) { return E.enc != NULL; }
+bool amf_is_open(void) { return E.enc != NULL; }
 
-void enc_set_fps(float fps)
+void amf_set_fps(float fps)
 {
     if (!E.enc) return;
     AMF_RESULT r = E.enc->SetProperty(AMF_VIDEO_ENCODER_HEVC_FRAMERATE, AMFConstructRate((amf_uint32)(fps * 1000), 1000));
@@ -94,7 +94,7 @@ void enc_set_fps(float fps)
 
 // Encodes src, an RGBA texture of the opened size that must not change until this returns.
 // Blocks until the bitstream is ready; *data stays valid until the next call.
-bool enc_frame(ID3D11Texture2D *src, bool idr, const uint8_t **data, size_t *size)
+bool amf_frame(ID3D11Texture2D *src, bool idr, const uint8_t **data, size_t *size)
 {
     if (!E.enc) return false;
     amf::AMFSurface *surf = NULL;
@@ -134,4 +134,44 @@ bool enc_frame(ID3D11Texture2D *src, bool idr, const uint8_t **data, size_t *siz
     *data = E.out;
     *size = n;
     return true;
+}
+
+// --- backend choice ---
+
+static enum { ENC_NONE, ENC_AMF, ENC_NVENC } g_backend;
+
+bool enc_open(uint32_t width, uint32_t height, float fps, uint32_t bitrate)
+{
+    enc_close();
+    DXGI_ADAPTER_DESC1 desc;
+    S.adapter->GetDesc1(&desc);
+    if (desc.VendorId == 0x1002) g_backend = ENC_AMF;
+    else if (desc.VendorId == 0x10DE) g_backend = ENC_NVENC;
+    else {
+        srv_log("no encoder for this GPU (vendor 0x%04x): TengilLink needs an AMD or NVIDIA GPU", desc.VendorId);
+        return false;
+    }
+    return g_backend == ENC_AMF ? amf_open(width, height, fps, bitrate) : nv_open(width, height, fps, bitrate);
+}
+
+bool enc_frame(ID3D11Texture2D *src, bool idr, const uint8_t **data, size_t *size)
+{
+    if (g_backend == ENC_AMF) return amf_frame(src, idr, data, size);
+    if (g_backend == ENC_NVENC) return nv_frame(src, idr, data, size);
+    return false;
+}
+
+bool enc_is_open(void) { return g_backend == ENC_AMF ? amf_is_open() : g_backend == ENC_NVENC ? nv_is_open() : false; }
+
+void enc_set_fps(float fps)
+{
+    if (g_backend == ENC_AMF) amf_set_fps(fps);
+    if (g_backend == ENC_NVENC) nv_set_fps(fps);
+}
+
+void enc_close(void)
+{
+    if (g_backend == ENC_AMF) amf_close();
+    if (g_backend == ENC_NVENC) nv_close();
+    g_backend = ENC_NONE;
 }
