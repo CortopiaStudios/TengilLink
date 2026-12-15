@@ -33,6 +33,7 @@ namespace Cortopia.TengilLink.Editor
         static TengilLink()
         {
             Apply();
+            if (!EditorApplication.isPlayingOrWillChangePlaymode) RestoreGpuOcclusion();  // in case Play ended during a reload
             EditorApplication.playModeStateChanged += OnPlayModeChanged;
             EditorApplication.delayCall += () => Menu.SetChecked(MenuUse, Enabled);
         }
@@ -86,7 +87,56 @@ namespace Cortopia.TengilLink.Editor
         {
             // Unity's runtime selector clears XR_RUNTIME_JSON when play mode ends, but only hooks Play once its
             // settings page has been drawn. Setting it again here makes every Play use TengilLink either way.
-            if (state == PlayModeStateChange.ExitingEditMode) Apply();
+            if (state == PlayModeStateChange.ExitingEditMode)
+            {
+                Apply();
+                if (Enabled || !string.IsNullOrEmpty(Environment.GetEnvironmentVariable(DevEnv))) SuspendGpuOcclusion();
+            }
+            else if (state == PlayModeStateChange.EnteredEditMode) RestoreGpuOcclusion();
+        }
+
+        // With GPU occlusion culling on, URP (17.6) records the main opaque pass twice, and in XR on Android
+        // (PLATFORM_ANDROID, so also the editor with an Android build target) DrawObjectsPass marks both with
+        // ExtendedFeatureFlags.TileProperties, which a render graph allows once. Every frame then fails
+        // ("TileProperties can only be set once per render graph", then ZBinningJob errors). Until Unity fixes
+        // that, occlusion culling is turned off on the active URP asset for Play and turned back on afterwards.
+        // The change is never left dirty, so saving during Play does not write it to disk.
+        // A SerializedObject keeps this package free of a URP dependency; projects without the field are left alone.
+        const string GpuOcclusionField = "m_GPUResidentDrawerEnableOcclusionCullingInCameras";
+        const string GpuOcclusionSuspended = "TengilLink.GpuOcclusionSuspended";  // SessionState: survives domain reloads
+
+        static void SuspendGpuOcclusion()
+        {
+            if (EditorUserBuildSettings.activeBuildTarget != BuildTarget.Android) return;
+            var asset = UnityEngine.Rendering.GraphicsSettings.currentRenderPipeline;
+            if (asset == null) return;
+            var so = new SerializedObject(asset);
+            var prop = so.FindProperty(GpuOcclusionField);
+            if (prop == null || prop.propertyType != SerializedPropertyType.Boolean || !prop.boolValue) return;
+
+            bool wasDirty = EditorUtility.IsDirty(asset);
+            prop.boolValue = false;
+            so.ApplyModifiedPropertiesWithoutUndo();
+            if (!wasDirty) EditorUtility.ClearDirty(asset);
+            SessionState.SetString(GpuOcclusionSuspended, AssetDatabase.GetAssetPath(asset));
+            Debug.Log($"TengilLink: GPU occlusion culling is off on {asset.name} during Play (URP fails with it in XR). It is turned back on when Play ends.");
+        }
+
+        static void RestoreGpuOcclusion()
+        {
+            string path = SessionState.GetString(GpuOcclusionSuspended, "");
+            if (path.Length == 0) return;
+            SessionState.EraseString(GpuOcclusionSuspended);
+            var asset = AssetDatabase.LoadMainAssetAtPath(path);
+            if (asset == null) return;
+            var so = new SerializedObject(asset);
+            var prop = so.FindProperty(GpuOcclusionField);
+            if (prop == null || prop.propertyType != SerializedPropertyType.Boolean) return;
+
+            bool wasDirty = EditorUtility.IsDirty(asset);
+            prop.boolValue = true;
+            so.ApplyModifiedPropertiesWithoutUndo();
+            if (!wasDirty) EditorUtility.ClearDirty(asset);
         }
 
         static void Apply()

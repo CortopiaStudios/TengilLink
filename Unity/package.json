@@ -1,6 +1,6 @@
 {
   "name": "com.cortopia.tengillink",
-  "version": "0.3.2",
+  "version": "0.3.3",
   "displayName": "TengilLink",
   "description": "Streams Unity editor play mode to a Quest headset over USB, as an OpenXR runtime. Wakes the headset and starts its app when Play is pressed. Turn it on per machine with Tools > TengilLink > Use for Play Mode.",
   "unity": "6000.0",
