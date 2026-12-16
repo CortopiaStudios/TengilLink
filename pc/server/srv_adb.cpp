@@ -6,6 +6,30 @@
 
 static char g_adb[MAX_PATH];
 
+// Starts `adb <args>` with the given inheritable handles; in may be NULL.
+static bool adb_spawn(const char *args, HANDLE in, HANDLE out, PROCESS_INFORMATION *pi)
+{
+    STARTUPINFOEXA si = {};
+    si.StartupInfo.cb = sizeof(si);
+    si.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
+    si.StartupInfo.hStdInput = in;
+    si.StartupInfo.hStdOutput = out;
+    si.StartupInfo.hStdError = out;
+    // adb may start its daemon, which outlives this server and keeps every handle it inherits. Only these are
+    // passed on: with the listening socket in the daemon, the next server could not open the port.
+    HANDLE handles[2] = { out, in };
+    alignas(16) char attributes[128];
+    SIZE_T attributes_size = sizeof(attributes);
+    si.lpAttributeList = (LPPROC_THREAD_ATTRIBUTE_LIST)attributes;
+    if (!InitializeProcThreadAttributeList(si.lpAttributeList, 1, 0, &attributes_size)) return false;
+    char cmd[1024];
+    snprintf(cmd, sizeof(cmd), "\"%s\" %s", g_adb, args);
+    bool ok = UpdateProcThreadAttribute(si.lpAttributeList, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, handles, (in ? 2 : 1) * sizeof(HANDLE), NULL, NULL) &&
+              CreateProcessA(NULL, cmd, NULL, NULL, TRUE, CREATE_NO_WINDOW | EXTENDED_STARTUPINFO_PRESENT, NULL, NULL, &si.StartupInfo, pi);
+    DeleteProcThreadAttributeList(si.lpAttributeList);
+    return ok;
+}
+
 // Runs `adb <args>`; returns its exit code, or -1. Output (stdout and stderr) goes to out if given.
 int adb_run(const char *args, char *out, int out_size, DWORD timeout_ms)
 {
@@ -14,27 +38,8 @@ int adb_run(const char *args, char *out, int out_size, DWORD timeout_ms)
     HANDLE rd = NULL, wr = NULL;
     if (!CreatePipe(&rd, &wr, &sa, 1 << 16)) return -1;
     SetHandleInformation(rd, HANDLE_FLAG_INHERIT, 0);
-    STARTUPINFOEXA si = {};
-    si.StartupInfo.cb = sizeof(si);
-    si.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
-    si.StartupInfo.hStdOutput = wr;
-    si.StartupInfo.hStdError = wr;
-    // adb may start its daemon, which outlives this server and keeps every handle it inherits. Only the pipe is
-    // passed on: with the listening socket in the daemon, the next server could not open the port.
-    alignas(16) char attributes[128];
-    SIZE_T attributes_size = sizeof(attributes);
-    si.lpAttributeList = (LPPROC_THREAD_ATTRIBUTE_LIST)attributes;
-    if (!InitializeProcThreadAttributeList(si.lpAttributeList, 1, 0, &attributes_size) ||
-        !UpdateProcThreadAttribute(si.lpAttributeList, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, &wr, sizeof(wr), NULL, NULL)) {
-        CloseHandle(rd);
-        CloseHandle(wr);
-        return -1;
-    }
     PROCESS_INFORMATION pi = {};
-    char cmd[1024];
-    snprintf(cmd, sizeof(cmd), "\"%s\" %s", g_adb, args);
-    BOOL ok = CreateProcessA(NULL, cmd, NULL, NULL, TRUE, CREATE_NO_WINDOW | EXTENDED_STARTUPINFO_PRESENT, NULL, NULL, &si.StartupInfo, &pi);
-    DeleteProcThreadAttributeList(si.lpAttributeList);
+    bool ok = adb_spawn(args, NULL, wr, &pi);
     CloseHandle(wr);
     if (!ok) { CloseHandle(rd); return -1; }
     int used = 0;
@@ -78,7 +83,10 @@ int adb_run(const char *args, char *out, int out_size, DWORD timeout_ms)
 #define WAKE_INTERVAL_NS 10000000000ll
 #define WAKE_ATTEMPTS 6
 
-static bool g_prox_applied;
+#define HOLD_INTERVAL_NS 2000000000ll
+
+static HANDLE g_hold;        // the running `adb shell` that keeps the headset settings below, or NULL
+static HANDLE g_hold_stdin;  // closing this ends it
 static HANDLE g_thread;
 
 static bool runtime_alive(void)
@@ -119,17 +127,7 @@ static void wake(void)
     step("wake", "shell input keyevent KEYCODE_WAKEUP");
     // Only when the client is in front and showing frames is am start skipped: on a running session it
     // restarts XR. Connected is not enough, the client may sit behind Home with its session stopped.
-    if (headset_showing()) {
-        if (S.prox_override) {
-            step("prox_close", "shell am broadcast -a com.oculus.vrpowermanager.prox_close");
-            g_prox_applied = true;
-        }
-        return;
-    }
-    if (S.prox_override) {
-        step("prox_close", "shell am broadcast -a com.oculus.vrpowermanager.prox_close");
-        g_prox_applied = true;
-    }
+    if (headset_showing()) return;
     step("reverse", reverse);
     step("start client", "shell am start -n " PACKAGE "/android.app.NativeActivity");
 }
@@ -169,11 +167,55 @@ static void ensure_client(void)
     srv_log("headset app install failed (%d): %s", code, why);
 }
 
-static void prox_restore(void)
+// Headset-wide settings (boundary_off, prox_override) last only while Play runs. The headset puts them back
+// itself: its shell waits in `cat` until the connection ends, however it ends (Stop, a crash here, the cable),
+// so no path leaves them on. Without the trap the shell is killed with the connection and restores nothing.
+static bool hold_alive(void)
 {
-    if (!g_prox_applied) return;
-    step("automation_disable", "shell am broadcast -a com.oculus.vrpowermanager.automation_disable");
-    g_prox_applied = false;
+    return g_hold && WaitForSingleObject(g_hold, 0) == WAIT_TIMEOUT;
+}
+
+static void hold_start(void)
+{
+    if (g_hold) {
+        srv_log("headset settings: connection lost, the headset restores them");
+        CloseHandle(g_hold_stdin);
+        CloseHandle(g_hold);
+        g_hold = g_hold_stdin = NULL;
+    }
+    if (!S.boundary_off && !S.prox_override) return;
+    char args[768];
+    snprintf(args, sizeof(args), "shell -T \"trap '' HUP TERM PIPE; %s%scat >/dev/null 2>&1; %s%s\"",
+             S.boundary_off ? "setprop debug.oculus.guardian_pause 1; " : "",
+             S.prox_override ? "am broadcast -a com.oculus.vrpowermanager.prox_close </dev/null >/dev/null 2>&1; " : "",
+             S.boundary_off ? "setprop debug.oculus.guardian_pause 0; " : "",
+             S.prox_override ? "am broadcast -a com.oculus.vrpowermanager.automation_disable </dev/null >/dev/null 2>&1" : "");
+
+    SECURITY_ATTRIBUTES sa = { sizeof(sa), NULL, TRUE };
+    HANDLE in = NULL;
+    if (!CreatePipe(&in, &g_hold_stdin, &sa, 0)) return;
+    SetHandleInformation(g_hold_stdin, HANDLE_FLAG_INHERIT, 0);
+    HANDLE nul = CreateFileA("NUL", GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, &sa, OPEN_EXISTING, 0, NULL);
+    PROCESS_INFORMATION pi = {};
+    bool ok = adb_spawn(args, in, nul, &pi);
+    CloseHandle(in);
+    CloseHandle(nul);
+    if (!ok) { CloseHandle(g_hold_stdin); g_hold_stdin = NULL; return; }
+    CloseHandle(pi.hThread);
+    g_hold = pi.hProcess;
+    srv_log("headset settings: boundary %s, proximity sensor %s until Stop", S.boundary_off ? "off" : "unchanged", S.prox_override ? "off" : "unchanged");
+}
+
+static void hold_stop(void)
+{
+    if (!g_hold) return;
+    CloseHandle(g_hold_stdin);
+    g_hold_stdin = NULL;
+    bool done = WaitForSingleObject(g_hold, 3000) == WAIT_OBJECT_0;
+    if (!done) TerminateProcess(g_hold, 1);  // drops the connection, which restores them too
+    srv_log("headset settings: restored%s", done ? "" : " by dropping the connection");
+    CloseHandle(g_hold);
+    g_hold = NULL;
 }
 
 static DWORD WINAPI adb_thread(LPVOID)
@@ -185,7 +227,7 @@ static DWORD WINAPI adb_thread(LPVOID)
     LONG seen_instance = 0;  // the runtime usually starts this server, so its instance may predate this thread
     bool playing = false;
     int attempts = 0;
-    int64_t next_wake = 0, next_reverse = 0, play_start = 0;
+    int64_t next_wake = 0, next_reverse = 0, next_hold = 0, play_start = 0;
     LONG play_stats = 0;
     uint32_t last_rx = 0;
     int64_t last_rx_time = 0;
@@ -200,10 +242,12 @@ static DWORD WINAPI adb_thread(LPVOID)
             playing = true;
             attempts = 0;
             next_wake = now;
+            next_hold = now;
             play_start = now;
             play_stats = S.stats_count;
             InterlockedExchange64(&S.first_stats_time, 0);
             srv_log("app started XR: waking the headset");
+            config_load(false);
             // The headset app could have been removed or replaced since the headset was found. A connected app
             // that reported this version needs no check; otherwise one dumpsys (about 40 ms) before the launch.
             if (device == 1 && net_app_version() != TL_VERSION_CODE) ensure_client();
@@ -214,7 +258,7 @@ static DWORD WINAPI adb_thread(LPVOID)
             // One line per Play, for tools/soak.ps1 and for reading the log.
             if (first) srv_log("app stopped XR: headset showed %ld frames, first %.0f ms after Play", S.stats_count - play_stats, (first - play_start) / 1e6);
             else srv_log("app stopped XR: headset showed no frames");
-            prox_restore();
+            hold_stop();
         }
 
         // Keep the tunnel while nothing is connected (adb loses it on replug, reboot or adbd restart).
@@ -247,6 +291,12 @@ static DWORD WINAPI adb_thread(LPVOID)
             step("reverse", reverse);
             step("start client", "shell am start -n " PACKAGE "/android.app.NativeActivity");
             last_rx_time = now + 10000000000ll;  // give the restart time before judging again
+        }
+
+        // Before the wake: the boundary check that covers the app runs when the headset is put on.
+        if (playing && device == 1 && now >= next_hold && !hold_alive()) {
+            hold_start();
+            next_hold = now + HOLD_INTERVAL_NS;
         }
 
         // Watchdog: while the app plays and the headset does not show frames, retry the wake sequence.
@@ -284,5 +334,5 @@ void adb_start(void)
 void adb_stop(void)
 {
     if (g_thread) { WaitForSingleObject(g_thread, 10000); CloseHandle(g_thread); g_thread = NULL; }
-    prox_restore();
+    hold_stop();
 }

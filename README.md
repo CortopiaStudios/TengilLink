@@ -240,20 +240,24 @@ The rules:
 
    | When | Server action |
    |---|---|
-   | `xrCreateInstance` (first moment Unity commits to XR) | `adb shell input keyevent KEYCODE_WAKEUP` |
-   | | if `prox_override` is on: `adb shell am broadcast -a com.oculus.vrpowermanager.prox_close` |
+   | `xrCreateInstance` (first moment Unity commits to XR) | if `boundary_off` or `prox_override` is on: start the settings hold (below) |
+   | | `adb shell input keyevent KEYCODE_WAKEUP` |
    | | `adb reverse tcp:9757 tcp:9757` |
    | | `adb shell am start -n com.cortopia.tengillink/android.app.NativeActivity` (idempotent: it brings the running instance to the front) |
    | client connected | nothing else; streaming starts |
-   | `xrDestroyInstance` (play mode stopped) or server exit | if `prox_override` was applied: `adb shell am broadcast -a com.oculus.vrpowermanager.automation_disable` |
+   | `xrDestroyInstance` (play mode stopped) or server exit | end the settings hold, which restores the headset's settings |
 
    Each step is logged in the preview window's status line. With no headset on USB, the steps are skipped and Unity runs anyway.
+
+   **Settings hold.** `boundary_off` (`setprop debug.oculus.guardian_pause 1`) and `prox_override` (the `prox_close` broadcast) change the whole headset, so they must never outlive Play. One `adb shell` applies them, waits in `cat`, then restores them (`guardian_pause 0`, `automation_disable`). The wait ends with the connection, whatever ended it: Stop, a server crash, adb stopping or the cable. The shell ignores `SIGHUP`, because adbd otherwise kills it before it restores anything. If the connection drops during Play, the server starts a new hold when the headset is back.
+
+   **Why `boundary_off` exists:** after a sleep, Horizon OS checks the boundary when the headset is put on. On Horizon OS 207 its dialog covered the game with passthrough on every such Play, and the game came back 1.7 to 1.9 s after the headset went on. With the boundary off there is no dialog. The cost is that nothing warns before a wall or furniture during Play, so it is off by default.
 4. **Watchdog while Unity is playing and no client is connected:** it reapplies `adb reverse` every 2 s, and repeats the wake and `am start` sequence every 10 s, at most 6 times per play session. After that it shows "headset not responding" in the preview window and stops trying.
 5. **The preview window** always shows the latest frame, so play mode stays usable with the headset off.
 
 **Interaction with the existing Tengil editor tools.** `WakeHeadsetOnPlay.cs` (branch `feature/wake-headset-on-play`) does part of step 3 from the Unity side. With TengilLink selected, it becomes redundant. All the commands are idempotent, so running both does no harm, but the Tengil script should skip its work when the play-mode runtime is TengilLink, to avoid duplicate prox overrides. That change belongs in the Tengil repository, not here.
 
-**Found in M5** (details in section 9): `am start` on a client that is already running makes Horizon OS restart its XR session, so while the client is showing frames the wake sequence sends only `KEYCODE_WAKEUP` (and `prox_close` if enabled). Connected is not enough: a client behind Home keeps its connection with its session stopped, and needs `am start` to come to the front. Without the hand-tracking entry in the manifest, Horizon OS blocks the launch with a "controllers required" dialog while the controllers sleep. With nobody wearing the headset, the Guardian dialog takes focus a few seconds after a wake and pauses the session. That is expected, and it ends when someone puts the headset on. Still open: `svc power stayon usb`.
+**Found in M5** (details in section 9): `am start` on a client that is already running makes Horizon OS restart its XR session, so while the client is showing frames the wake sequence sends only `KEYCODE_WAKEUP` (the settings hold runs either way). Connected is not enough: a client behind Home keeps its connection with its session stopped, and needs `am start` to come to the front. Without the hand-tracking entry in the manifest, Horizon OS blocks the launch with a "controllers required" dialog while the controllers sleep. With nobody wearing the headset, the Guardian dialog takes focus a few seconds after a wake and pauses the session. That is expected, and it ends when someone puts the headset on. Still open: `svc power stayon usb`.
 
 ---
 
@@ -331,7 +335,7 @@ Estimates assume one developer who knows C/C++ and graphics, working full days. 
 | R3 | **AMF throughput** for 5.9 MP at 72–90 Hz on VCN 4 with low-latency settings is not documented. | Measure in M2 with the test pattern. Fallbacks: lower resolution, 72 Hz, H.264, or split encoding (two sessions, one per eye). |
 | R4 | **NVENC vs AMF:** this machine needs AMF. Other Cortopia PCs may have NVIDIA. | The `srv_encode.h` boundary. The NVENC backend exists (section 10) but is untested on hardware. |
 | R5 | **Quest process behavior in sleep:** the paused app may be killed, the socket may drop at any time, and adb over USB may disconnect in deep sleep. | Client is stateless and reconnects. The server's wake + `am start` sequence is idempotent. Measured in M5. |
-| R6 | **`prox_close` / `automation_disable` broadcasts** are undocumented Meta internals and may change with an OS update. | They are optional (`prox_override` setting, off by default), and every use is logged. |
+| R6 | **`prox_close` / `automation_disable` broadcasts and `debug.oculus.guardian_pause`** are Meta internals and may change with an OS update. | They are optional (`prox_override` and `boundary_off` settings, off by default), and every use is logged. |
 | R7 | **OpenXR API version:** if Unity 1.18 requires 1.1, a few more entry points are needed. | Checked on the first day of M1. |
 | R8 | **Undocumented plugin expectations** (call order, events, Unity's handling of `XR_ERROR_*` codes). | Follow Unity's MockRuntime closely, and run with the Khronos validation layer during development. |
 | R9 | **Quest Link auto-start** on the headset may take over the USB connection when the cable is plugged in. | Turn off "Link auto-start" on the headset, and document this in `README` setup. |
@@ -343,7 +347,7 @@ Decisions from the review (2026-12-14):
 
 1. **Server start:** on demand. The runtime launches `tlserver.exe` at `xrCreateInstance`. It does not start with Windows and has no tray app.
 2. **Default refresh rate:** 72 Hz. 90 Hz becomes an option only after the M5 encoder and latency measurements.
-3. **`prox_override`:** off by default, because it changes headset-wide behavior. It is turned on per machine in the server config.
+3. **`prox_override` and `boundary_off`:** off by default, because they change headset-wide behavior, and `boundary_off` removes a safety feature. They are turned on per machine in the server config, which is read for them on every Play.
 4. **Identifiers:** package name `com.cortopia.tengillink`, TCP port `9757`, UDP beacon port `9758`.
 
 ## 9. Implementation notes and measurements (2026-12-14)
@@ -373,7 +377,7 @@ Lessons that shaped the code:
 * **`android_main` can run twice in one process.** `am start` on a running client made Horizon OS recreate the activity in the same process. A second network thread then took over the shared socket while the first kept reading video: video arrived, but nothing from the headset reached the PC (no tracking in Unity). The network thread now starts once per process, and the decoder forgets GL objects from the old EGL context. As a safety net the server restarts a client that is connected but silent for 3 s (it answers pings twice a second whatever it shows), and logs a `stream:` line every 5 s with the bitrate and the number of messages that came back.
 * **The Quest reports 144 or 90 Hz for a moment at startup** before it settles at 72 Hz. Pacing follows the latest HELLO or REFRESH.
 
-Test tools: `tools/xrtest.ps1` (fake Unity: `-Cycles`, `-Seconds`, `-Api11`, `-NoAdb` keeps tests away from the headset), `build/nettest.exe` (fake headset), `tools/soak.ps1` (sleep, Play, check, repeated). The server writes `%LOCALAPPDATA%\TengilLink\server.log`, including a latency breakdown every 5 s and one summary line per Play. `config.txt` in the same folder holds `prox_override`, `bitrate_mbps` and `adb`. A packaged app (such as the Claude desktop app) sees a private copy of `%LOCALAPPDATA%`; `tools/logs.ps1` run from a normal terminal copies the real logs to `build/logs`, and `tools/questlog.ps1` saves the headset's log there.
+Test tools: `tools/xrtest.ps1` (fake Unity: `-Cycles`, `-Seconds`, `-Api11`, `-NoAdb` keeps tests away from the headset), `build/nettest.exe` (fake headset), `tools/soak.ps1` (sleep, Play, check, repeated). The server writes `%LOCALAPPDATA%\TengilLink\server.log`, including a latency breakdown every 5 s and one summary line per Play. `config.txt` in the same folder holds `boundary_off`, `prox_override`, `bitrate_mbps` and `adb`. A packaged app (such as the Claude desktop app) sees a private copy of `%LOCALAPPDATA%`; `tools/logs.ps1` run from a normal terminal copies the real logs to `build/logs`, and `tools/questlog.ps1` saves the headset's log there.
 
 ## 10. Unity package (distribution to other Tengil developers)
 

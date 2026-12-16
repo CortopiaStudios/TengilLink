@@ -41,16 +41,24 @@ void srv_data_path(char *out, const char *file)
 
 // --- config ------------------------------------------------------------------------
 
-static void config_load(void)
+#define CONFIG_BOUNDARY "# boundary_off=1 turns the headset's boundary off during Play: no passthrough when the headset is put on,\n" \
+                        "# and NO WARNING before walking into walls or furniture. It comes back on Stop.\n" \
+                        "boundary_off=0\n"
+
+// Called when the server starts, and on every Play for the headset settings (boundary_off, prox_override).
+void config_load(bool starting)
 {
-    S.bitrate = 100000000;
+    S.boundary_off = S.prox_override = false;
+    if (starting) S.bitrate = 100000000;
     char path[MAX_PATH], line[512];
     srv_data_path(path, "config.txt");
     FILE *f = fopen(path, "r");
     if (!f) {
         f = fopen(path, "w");  // write the defaults once so the file is easy to find and edit
         if (f) {
-            fputs("# TengilLink server settings. Restart tlserver after editing (it starts again on the next Play).\n"
+            fputs("# TengilLink server settings. boundary_off and prox_override are read on every Play,\n"
+                  "# the others when tlserver starts: end it in Task Manager after editing (Play starts it again).\n"
+                  CONFIG_BOUNDARY
                   "# prox_override=1 keeps the headset display on when nobody wears it (undocumented Meta broadcast).\n"
                   "prox_override=0\n"
                   "bitrate_mbps=100\n"
@@ -62,6 +70,7 @@ static void config_load(void)
         }
         return;
     }
+    bool has_boundary = false;
     while (fgets(line, sizeof(line), f)) {
         char *eq = strchr(line, '=');
         if (line[0] == '#' || !eq) continue;
@@ -69,6 +78,8 @@ static void config_load(void)
         char *value = eq + 1;
         value[strcspn(value, "\r\n")] = 0;
         if (!strcmp(line, "prox_override")) S.prox_override = atoi(value) != 0;
+        else if (!strcmp(line, "boundary_off")) { S.boundary_off = atoi(value) != 0; has_boundary = true; }
+        else if (!starting) continue;
         else if (!strcmp(line, "bitrate_mbps") && atoi(value) > 0) S.bitrate = (uint32_t)atoi(value) * 1000000u;
         else if (!strcmp(line, "adb")) snprintf(S.adb_path, sizeof(S.adb_path), "%s", value);
         else if (!strcmp(line, "preview")) S.preview = atoi(value) != 0;
@@ -76,7 +87,11 @@ static void config_load(void)
         else if (!strcmp(line, "test_pad_kb")) S.test_pad = (uint32_t)atoi(value) * 1024u;
     }
     fclose(f);
-    srv_log("config: prox_override=%d, bitrate %u Mbps, preview %d, test_pattern %d%s", S.prox_override, S.bitrate / 1000000, S.preview, S.test_pattern, S.test_pad ? ", test padding on" : "");
+    if (!has_boundary && (f = fopen(path, "a")) != NULL) {  // a file from before this setting: show it there
+        fputs("\n" CONFIG_BOUNDARY, f);
+        fclose(f);
+    }
+    srv_log("config: boundary_off=%d, prox_override=%d, bitrate %u Mbps, preview %d, test_pattern %d%s", S.boundary_off, S.prox_override, S.bitrate / 1000000, S.preview, S.test_pattern, S.test_pad ? ", test padding on" : "");
 }
 
 // --- headset description cache -------------------------------------------------
@@ -677,7 +692,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmd, int show)
     if (!slots_create(S.hmd.eye_width, S.hmd.eye_height)) return 1;
     MemoryBarrier();
     S.shm->magic = TL_SHM_MAGIC;  // ready
-    config_load();
+    config_load(true);
     if (!preview_init(inst)) return 1;
 
     InitializeCriticalSection(&S.pending_lock);

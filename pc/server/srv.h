@@ -82,7 +82,8 @@ struct Server {
     uint32_t last_haptic_seq[2];
 
     // %LOCALAPPDATA%\TengilLink\config.txt, key=value lines
-    bool prox_override;                    // keep the headset's display on without wearing it (off by default)
+    bool boundary_off;                     // turn the headset's boundary off during Play (off by default)
+    bool prox_override;                    // keep the headset's display on during Play without wearing it (off by default)
     char adb_path[MAX_PATH];               // empty = TL_ADB, then Unity's bundled adb
 };
 
@@ -90,3 +91,4 @@ extern Server S;
 
 void srv_log(const char *fmt, ...);
 void srv_data_path(char *out, const char *file);
+void config_load(bool starting);
