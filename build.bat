@@ -8,7 +8,8 @@ rem   nettest.exe                    fake headset client: HELLO, pongs, receives
 rem Usage: build.bat [debug]
 setlocal enabledelayedexpansion
 
-set VCVARS=C:\Program Files\Microsoft Visual Studio\2022\Community\VC\Auxiliary\Build\vcvars64.bat
+set VSWHERE=%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe
+for /f "usebackq delims=" %%i in (`"%VSWHERE%" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set VCVARS=%%i\VC\Auxiliary\Build\vcvars64.bat
 set ROOT=%~dp0
 set OUT=%ROOT%build
 

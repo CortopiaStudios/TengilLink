@@ -208,7 +208,11 @@ static DWORD WINAPI adb_thread(LPVOID)
         // Keep the tunnel while nothing is connected (adb loses it on replug, reboot or adbd restart).
         if ((device == -1 || !net_connected()) && now >= next_reverse) {
             next_reverse = now + 2000000000ll;
-            int code = adb_run(reverse, out, sizeof(out), 5000);
+            // Closing Unity stops the adb daemon, and a cold start can take over 5 s. Any adb command starts it,
+            // but the daemon exits if that command is killed before it is up, so with a short timeout every
+            // retry fails. start-server gets a long one; it returns at once when the daemon already runs.
+            int code = adb_run("start-server", out, sizeof(out), 30000);
+            if (code == 0) code = adb_run(reverse, out, sizeof(out), 5000);
             int d = code == 0;
             if (d != device) {
                 out[strcspn(out, "\r\n")] = 0;
@@ -217,6 +221,7 @@ static DWORD WINAPI adb_thread(LPVOID)
                 else srv_log("adb: no headset (%s)", out);
             }
             device = d;
+            now = tl_now_ns();  // the above can take seconds, and the silence check below must not count them
         }
 
         // The client answers pings twice a second whatever it shows, so silence means the link back is stuck.

@@ -187,7 +187,7 @@ Messages are `struct { u32 type; u32 size; }` followed by a payload. All fields 
 ### 4.2 USB (default)
 
 * `adb reverse tcp:9757 tcp:9757`: the client connects to `127.0.0.1:9757` on the headset, and adbd tunnels it to the server listening on the PC. The client is always the connecting side, which suits "client reconnects when it resumes".
-* `adb reverse` rules are lost when adbd restarts, when the cable is replugged, or when the device reboots. The server's watchdog checks `adb reverse --list` every 2 s while it has no client, and puts the rule back.
+* `adb reverse` rules are lost when adbd restarts, when the cable is replugged, or when the device reboots. The server's watchdog puts the rule back every 2 s while it has no client. It runs `adb start-server` first, with a 30 s timeout: closing Unity stops the adb daemon, a cold start can take over 5 s, and the daemon exits if the command that started it is killed before it is up.
 * One TCP connection carries everything. Video flows PC→Q and tracking flows Q→PC, so the large frames never delay poses.
 
 ### 4.3 Wi-Fi (M6)
@@ -278,7 +278,7 @@ TengilLink/
 
 | Tool | Status | Path / note |
 |---|---|---|
-| MSVC | ✅ VS 2022 Community, MSVC 14.44.35207 | `C:\Program Files\Microsoft Visual Studio\2022\Community` |
+| MSVC | ✅ Visual Studio 18 Community, MSVC 14.52 | `build.bat` finds the newest Visual Studio with the C++ tools through `vswhere` |
 | Windows SDK | ✅ 10.0.26100.0 (with `fxc`, `dxc`) | D3D11, D3D12, DXGI, Media headers |
 | CMake | ✅ 4.3.0 on PATH (not needed by the plan) | `C:\Program Files\CMake` |
 | Ninja | ⚠ not on PATH; bundled with VS and with the Unity SDK's CMake 3.22.1 | not needed by the plan |
