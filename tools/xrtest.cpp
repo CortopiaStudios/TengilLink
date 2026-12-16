@@ -107,7 +107,7 @@ static bool gpu_init(Gpu *g, LUID luid)
     return g->queue && g->list && g->fence && g->rtv_heap;
 }
 
-struct Result { int frames; double seconds; bool profile_ok; bool refresh_ok; float trigger_max; int haptics; };
+struct Result { int frames; double seconds; bool profile_ok; bool refresh_ok; float trigger_max; int haptics; int recenters[3]; float recenter_err; };
 
 static bool cycle(int index, double seconds, Result *out)
 {
@@ -156,10 +156,12 @@ static bool cycle(int index, double seconds, Result *out)
     XrReferenceSpaceCreateInfo rsci = { XR_TYPE_REFERENCE_SPACE_CREATE_INFO };
     rsci.referenceSpaceType = XR_REFERENCE_SPACE_TYPE_STAGE;
     rsci.poseInReferenceSpace.orientation.w = 1;
-    XrSpace stage, view;
+    XrSpace stage, view, local;
     CHECK(xrCreateReferenceSpace_(session, &rsci, &stage));
     rsci.referenceSpaceType = XR_REFERENCE_SPACE_TYPE_VIEW;
     CHECK(xrCreateReferenceSpace_(session, &rsci, &view));
+    rsci.referenceSpaceType = XR_REFERENCE_SPACE_TYPE_LOCAL;
+    CHECK(xrCreateReferenceSpace_(session, &rsci, &local));
     XrSpace floor_space = XR_NULL_HANDLE;
     if (g_api11) {
         rsci.referenceSpaceType = XR_REFERENCE_SPACE_TYPE_LOCAL_FLOOR;
@@ -279,6 +281,14 @@ static bool cycle(int index, double seconds, Result *out)
                 if (ps.interactionProfile) xrPathToString_(g_instance, ps.interactionProfile, sizeof(name), &n, name);
                 out->profile_ok = strstr(name, "touch") != NULL;
                 if (index == 0) printf("interaction profile: %s\n", name);
+            } else if (ev.type == XR_TYPE_EVENT_DATA_REFERENCE_SPACE_CHANGE_PENDING) {
+                // The head must now be at the LOCAL origin (horizontally; nettest moves it 1 m per second).
+                const XrEventDataReferenceSpaceChangePending *e = (const XrEventDataReferenceSpaceChangePending *)&ev;
+                out->recenters[e->referenceSpaceType == XR_REFERENCE_SPACE_TYPE_LOCAL ? 0 : e->referenceSpaceType == XR_REFERENCE_SPACE_TYPE_STAGE ? 1 : 2]++;
+                XrSpaceLocation at = { XR_TYPE_SPACE_LOCATION };
+                CHECK(xrLocateSpace_(view, local, e->changeTime, &at));
+                float d = sqrtf(at.pose.position.x * at.pose.position.x + at.pose.position.z * at.pose.position.z);
+                if (d > out->recenter_err) out->recenter_err = d;
             }
             ev.type = XR_TYPE_EVENT_DATA_BUFFER;
         }
@@ -392,6 +402,7 @@ static bool cycle(int index, double seconds, Result *out)
     xrDestroySpace_(grip_left);
     xrDestroySwapchain_(sc);
     xrDestroySpace_(view);
+    xrDestroySpace_(local);
     if (floor_space) xrDestroySpace_(floor_space);
     xrDestroySpace_(stage);
     CHECK(xrDestroySession_(session));
@@ -437,6 +448,9 @@ int main(int argc, char **argv)
         printf("cycle %2d: %s  %d frames in %.2f s (%.1f fps), server got %lld, profile %s, refresh %s, trigger max %.2f, %d haptics sent\n", c + 1, ok ? "ok  " : "FAIL",
                r.frames, r.seconds, r.seconds > 0 ? r.frames / r.seconds : 0.0, (long long)(after - before),
                r.profile_ok ? "ok" : "missing", r.refresh_ok ? "ok" : "missing", r.trigger_max, r.haptics);
+        if (r.recenters[0] + r.recenters[1] + r.recenters[2])
+            printf("          recentered: LOCAL %d, STAGE %d, LOCAL_FLOOR %d, head at most %.0f mm from the new origin\n",
+                   r.recenters[0], r.recenters[1], r.recenters[2], r.recenter_err * 1000);
         if (!ok && g_instance) { PFN_xrDestroyInstance d = NULL; xrGetInstanceProcAddr_(g_instance, "xrDestroyInstance", (PFN_xrVoidFunction *)&d); if (d) d(g_instance); g_instance = XR_NULL_HANDLE; }
     }
     (void)seq0;

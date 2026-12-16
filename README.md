@@ -336,7 +336,7 @@ Estimates assume one developer who knows C/C++ and graphics, working full days. 
 | R8 | **Undocumented plugin expectations** (call order, events, Unity's handling of `XR_ERROR_*` codes). | Follow Unity's MockRuntime closely, and run with the Khronos validation layer during development. |
 | R9 | **Quest Link auto-start** on the headset may take over the USB connection when the cable is plugged in. | Turn off "Link auto-start" on the headset, and document this in `README` setup. |
 | R10 | **DLL lifetime in the editor:** whether the loader unloads `tlrt.dll` after `xrDestroyInstance` in play mode. | The versioned DLL name makes it irrelevant for rebuilds. The runtime keeps no global state across instances. |
-| R11 | **Space mapping:** Unity's Floor origin uses STAGE when available. The client's STAGE can change after a boundary reset. | The client sends its stage-to-local transform and a "recentered" counter. The runtime raises `XrEventDataReferenceSpaceChangePending` when the counter changes. |
+| R11 | **Space mapping:** Unity's Floor origin uses STAGE when available. The client's STAGE can change after a boundary reset. | On a recenter (holding the Meta button) the client sends `TL_MSG_RECENTER` with the reference spaces its own runtime reported, after the first tracking sample in the new space. The PC runtime moves LOCAL to the head and raises `XrEventDataReferenceSpaceChangePending` for the same spaces, which Unity turns into `XRInputSubsystem.trackingOriginUpdated`. |
 | R12 | **adb tunnel jitter** under load (Unity's own adb calls, logcat). | Measure in M3. If needed, use a USB network interface (RNDIS) or plain Wi-Fi as the fallback. |
 
 Decisions from the review (2026-12-14):

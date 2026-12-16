@@ -394,6 +394,13 @@ void srv_on_refresh(float hz)
     LeaveCriticalSection(&S.pending_lock);
 }
 
+void srv_on_recenter(uint32_t spaces)
+{
+    srv_log("headset recentered:%s%s%s", spaces & TL_SPACE_LOCAL ? " LOCAL" : "", spaces & TL_SPACE_STAGE ? " STAGE" : "",
+            spaces & TL_SPACE_LOCAL_FLOOR ? " LOCAL_FLOOR" : "");
+    InterlockedOr(&S.shm->recentered, (LONG)spaces);
+}
+
 void srv_on_disconnect(void)
 {
     S.client_ready = false;

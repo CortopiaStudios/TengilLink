@@ -14,15 +14,27 @@ int adb_run(const char *args, char *out, int out_size, DWORD timeout_ms)
     HANDLE rd = NULL, wr = NULL;
     if (!CreatePipe(&rd, &wr, &sa, 1 << 16)) return -1;
     SetHandleInformation(rd, HANDLE_FLAG_INHERIT, 0);
-    STARTUPINFOA si = { sizeof(si) };
-    si.dwFlags = STARTF_USESTDHANDLES;
-    si.hStdOutput = wr;
-    si.hStdError = wr;
-    si.hStdInput = NULL;
+    STARTUPINFOEXA si = {};
+    si.StartupInfo.cb = sizeof(si);
+    si.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
+    si.StartupInfo.hStdOutput = wr;
+    si.StartupInfo.hStdError = wr;
+    // adb may start its daemon, which outlives this server and keeps every handle it inherits. Only the pipe is
+    // passed on: with the listening socket in the daemon, the next server could not open the port.
+    alignas(16) char attributes[128];
+    SIZE_T attributes_size = sizeof(attributes);
+    si.lpAttributeList = (LPPROC_THREAD_ATTRIBUTE_LIST)attributes;
+    if (!InitializeProcThreadAttributeList(si.lpAttributeList, 1, 0, &attributes_size) ||
+        !UpdateProcThreadAttribute(si.lpAttributeList, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, &wr, sizeof(wr), NULL, NULL)) {
+        CloseHandle(rd);
+        CloseHandle(wr);
+        return -1;
+    }
     PROCESS_INFORMATION pi = {};
     char cmd[1024];
     snprintf(cmd, sizeof(cmd), "\"%s\" %s", g_adb, args);
-    BOOL ok = CreateProcessA(NULL, cmd, NULL, NULL, TRUE, CREATE_NO_WINDOW, NULL, NULL, &si, &pi);
+    BOOL ok = CreateProcessA(NULL, cmd, NULL, NULL, TRUE, CREATE_NO_WINDOW | EXTENDED_STARTUPINFO_PRESENT, NULL, NULL, &si.StartupInfo, &pi);
+    DeleteProcThreadAttributeList(si.lpAttributeList);
     CloseHandle(wr);
     if (!ok) { CloseHandle(rd); return -1; }
     int used = 0;

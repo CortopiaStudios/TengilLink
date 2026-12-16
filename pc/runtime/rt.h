@@ -215,6 +215,7 @@ bool rt_tracking(tl_tracking *out);
 
 // rt_session.cpp
 bool rt_session_valid(XrSession s);
+void rt_recenter(Session *s, uint32_t spaces);
 
 // rt_d3d12.cpp
 XrResult rt_d3d12_session_create(Session *s, const XrGraphicsBindingD3D12KHR *binding);

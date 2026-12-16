@@ -3,6 +3,6 @@
 #pragma once
 #define TL_VERSION_MAJOR 0
 #define TL_VERSION_MINOR 3
-#define TL_VERSION_PATCH 4
-#define TL_VERSION "0.3.4"
-#define TL_VERSION_CODE 7  // Android versionCode of the headset app; the server installs the app when it differs
+#define TL_VERSION_PATCH 5
+#define TL_VERSION "0.3.5"
+#define TL_VERSION_CODE 8  // Android versionCode of the headset app; the server installs the app when it differs

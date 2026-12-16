@@ -48,6 +48,7 @@ typedef struct {
     tl_tracking tracking;            // PC clock
 
     volatile LONG client_connected;
+    volatile LONG recentered;        // TL_SPACE_* changed on the headset; the runtime takes them by setting 0
     volatile LONG64 latency_ns;      // runtime xrWaitFrame wake -> photon on the headset (smoothed)
     volatile LONG64 vsync_time;      // a client vsync in PC clock, 0 = unknown
     volatile LONG64 vsync_period;    // ns, 0 = unknown

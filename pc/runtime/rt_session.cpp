@@ -65,6 +65,40 @@ RT_API rt_xrDestroySession(XrSession session)
     return XR_SUCCESS;
 }
 
+// LOCAL: at the current head position, yaw only, gravity aligned.
+static void local_at_head(Session *s)
+{
+    tl_tracking t;
+    if (rt_tracking(&t) && (t.head.flags & TL_POSE_VALID)) {
+        XrQuaternionf q = t.head.pose.orientation;
+        float yaw = atan2f(2.0f * (q.w * q.y + q.x * q.z), 1.0f - 2.0f * (q.y * q.y + q.x * q.x));
+        s->local_in_stage = tl_pose(tl_quat(0, sinf(yaw * 0.5f), 0, cosf(yaw * 0.5f)), t.head.pose.position);
+    }
+}
+
+// The headset was recentered. Reports the same reference spaces the headset did, as its own runtime would.
+void rt_recenter(Session *s, uint32_t spaces)
+{
+    local_at_head(s);
+    struct { uint32_t bit; XrReferenceSpaceType type; } map[] = {
+        { TL_SPACE_LOCAL, XR_REFERENCE_SPACE_TYPE_LOCAL },
+        { TL_SPACE_STAGE, XR_REFERENCE_SPACE_TYPE_STAGE },
+        { TL_SPACE_LOCAL_FLOOR, XR_REFERENCE_SPACE_TYPE_LOCAL_FLOOR },
+    };
+    for (auto &m : map) {
+        if (!(spaces & m.bit)) continue;
+        if (m.bit == TL_SPACE_LOCAL_FLOOR && !g.instance.api_1_1) continue;
+        XrEventDataReferenceSpaceChangePending e = { XR_TYPE_EVENT_DATA_REFERENCE_SPACE_CHANGE_PENDING };
+        e.session = (XrSession)s;
+        e.referenceSpaceType = m.type;
+        e.changeTime = tl_now_ns();
+        e.poseValid = XR_FALSE;
+        e.poseInPreviousSpace = tl_pose_identity();
+        rt_push_event(&e, sizeof(e));
+        rt_log("recentered: reference space %d changed", m.type);
+    }
+}
+
 RT_API rt_xrBeginSession(XrSession session, const XrSessionBeginInfo *beginInfo)
 {
     Lock l;
@@ -75,13 +109,8 @@ RT_API rt_xrBeginSession(XrSession session, const XrSessionBeginInfo *beginInfo)
     if (s->state != XR_SESSION_STATE_READY) return XR_ERROR_SESSION_NOT_READY;
     if (beginInfo->primaryViewConfigurationType != XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO) return XR_ERROR_VIEW_CONFIGURATION_TYPE_UNSUPPORTED;
 
-    // LOCAL: at the current head position, yaw only, gravity aligned.
-    tl_tracking t;
-    if (rt_tracking(&t) && (t.head.flags & TL_POSE_VALID)) {
-        XrQuaternionf q = t.head.pose.orientation;
-        float yaw = atan2f(2.0f * (q.w * q.y + q.x * q.z), 1.0f - 2.0f * (q.y * q.y + q.x * q.x));
-        s->local_in_stage = tl_pose(tl_quat(0, sinf(yaw * 0.5f), 0, cosf(yaw * 0.5f)), t.head.pose.position);
-    }
+    local_at_head(s);
+    if (g.shm) InterlockedExchange(&g.shm->recentered, 0);  // from before this session
 
     s->running = true;
     s->exit_requested = false;

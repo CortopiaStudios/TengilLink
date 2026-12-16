@@ -336,6 +336,10 @@ static void poll_changes(void)
             g.refresh_reported = hz;
         }
     }
+    if (g.shm && g.session_alive && g.session.running) {
+        LONG spaces = InterlockedExchange(&g.shm->recentered, 0);
+        if (spaces) rt_recenter(&g.session, (uint32_t)spaces);
+    }
 }
 
 RT_API rt_xrPollEvent(XrInstance instance, XrEventDataBuffer *eventData)

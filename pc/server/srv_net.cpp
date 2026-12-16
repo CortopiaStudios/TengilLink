@@ -142,6 +142,9 @@ static void handle(uint32_t type, uint8_t *payload, uint32_t size)
     case TL_MSG_REFRESH:
         if (size >= sizeof(tl_msg_refresh)) srv_on_refresh(((tl_msg_refresh *)payload)->refresh);
         break;
+    case TL_MSG_RECENTER:
+        if (size >= sizeof(tl_msg_recenter)) srv_on_recenter(((tl_msg_recenter *)payload)->spaces);
+        break;
     }
 }
 

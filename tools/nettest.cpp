@@ -1,6 +1,7 @@
 // Pretends to be the Quest client: connects to tlserver, sends HELLO, answers pings, receives frames.
 // Its clock runs 5 s ahead of the PC's, and it sends a head that moves sideways at 1 m/s, so a runtime
 // frame's eye poses show whether clock sync, tracking and extrapolation work end to end.
+// It also reports a recenter once a second; xrtest checks what the app sees of it.
 // Writes the raw HEVC stream to a file so it can be inspected.
 // Usage: nettest.exe [--seconds S] [--out file.hevc]
 
@@ -49,7 +50,7 @@ static void send_msg(SOCKET s, uint32_t type, const void *data, uint32_t size)
 // 72 Hz tracking, predicted 40 ms ahead like the headset does.
 static DWORD WINAPI tracking_thread(LPVOID)
 {
-    while (!g_done) {
+    for (int n = 1; !g_done; n++) {
         tl_tracking t = {};
         t.head.time = client_now() + 40000000;
         t.head.pose.orientation.w = 1;
@@ -61,6 +62,10 @@ static DWORD WINAPI tracking_thread(LPVOID)
         t.hand[1].grip = t.head;
         t.hand[1].aim = t.head;
         send_msg(g_sock, TL_MSG_TRACKING, &t, sizeof(t));
+        if (n % 72 == 0) {
+            tl_msg_recenter m = { TL_SPACE_LOCAL | TL_SPACE_STAGE | TL_SPACE_LOCAL_FLOOR };
+            send_msg(g_sock, TL_MSG_RECENTER, &m, sizeof(m));
+        }
         Sleep(14);
     }
     return 0;

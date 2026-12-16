@@ -50,6 +50,8 @@ typedef struct {
     XrSession session;
     XrSpace track_space;   // STAGE if the headset has one, else LOCAL: the space all poses on the wire are in
     XrSpace view_space;
+    uint32_t recentered;   // TL_SPACE_* changed by a recenter the PC has not been told about yet
+    XrTime recenter_time;  // when the change takes effect
     XrSessionState state;
     bool running;
     bool exit_requested;
@@ -483,6 +485,13 @@ static void xr_poll_events(Client *c)
             tl_msg_refresh m = { e->toDisplayRefreshRate, 0 };
             net_send(TL_MSG_REFRESH, &m, sizeof(m));
             c->hello_final = false;  // HELLO carries the current rate, for a connection made later
+        } else if (ev.type == XR_TYPE_EVENT_DATA_REFERENCE_SPACE_CHANGE_PENDING) {
+            const XrEventDataReferenceSpaceChangePending *e = (const XrEventDataReferenceSpaceChangePending *)&ev;
+            LOG("reference space %d changes in %.1f ms", e->referenceSpaceType, (e->changeTime - client_now()) / 1e6);
+            if (e->referenceSpaceType == XR_REFERENCE_SPACE_TYPE_LOCAL) c->recentered |= TL_SPACE_LOCAL;
+            if (e->referenceSpaceType == XR_REFERENCE_SPACE_TYPE_STAGE) c->recentered |= TL_SPACE_STAGE;
+            if (e->referenceSpaceType == XR_REFERENCE_SPACE_TYPE_LOCAL_FLOOR) c->recentered |= TL_SPACE_LOCAL_FLOOR;
+            if (e->changeTime > c->recenter_time) c->recenter_time = e->changeTime;
         } else if (ev.type == XR_TYPE_EVENT_DATA_INSTANCE_LOSS_PENDING) {
             c->exit_requested = true;
         }
@@ -571,6 +580,12 @@ static void send_tracking(Client *c, XrTime time)
         if (get_bool(c, A_TOUCH_THUMBREST, h)) hand->touches |= TL_TOUCH_THUMBREST;
     }
     net_send(TL_MSG_TRACKING, &t, sizeof(t));
+
+    // Told only once the sample above is in the new space, so the app reads poses that match the event.
+    if (c->recentered && time >= c->recenter_time) {
+        tl_msg_recenter m = { c->recentered };
+        if (net_send(TL_MSG_RECENTER, &m, sizeof(m))) c->recentered = 0;
+    }
 }
 
 static void apply_haptics(Client *c)

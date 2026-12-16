@@ -108,6 +108,7 @@ enum {
     TL_MSG_PONG,             // Q->PC  tl_msg_ping (client_time filled in)
     TL_MSG_IDR_REQUEST,      // Q->PC  empty
     TL_MSG_REFRESH,          // Q->PC  tl_msg_refresh (display refresh rate changed)
+    TL_MSG_RECENTER,         // Q->PC  tl_msg_recenter (sent after the first tracking sample in the new space)
 };
 
 typedef struct {
@@ -154,5 +155,15 @@ typedef struct {
     float refresh;
     uint32_t pad;
 } tl_msg_refresh;
+
+enum {
+    TL_SPACE_LOCAL       = 1u << 0,
+    TL_SPACE_STAGE       = 1u << 1,
+    TL_SPACE_LOCAL_FLOOR = 1u << 2,
+};
+
+typedef struct {
+    uint32_t spaces;         // TL_SPACE_*: the reference spaces the headset reported as changed
+} tl_msg_recenter;
 
 #endif

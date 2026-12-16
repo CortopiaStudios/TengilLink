@@ -18,6 +18,7 @@ void srv_on_hello(const tl_hmd *hmd);
 void srv_on_tracking(const tl_tracking *t);
 void srv_on_stats(const tl_msg_stats *s);
 void srv_on_refresh(float hz);
+void srv_on_recenter(uint32_t spaces);
 void srv_on_disconnect(void);
 void srv_request_idr(void);
 
