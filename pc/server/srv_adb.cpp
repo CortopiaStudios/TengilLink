@@ -34,6 +34,7 @@ static bool adb_spawn(const char *args, HANDLE in, HANDLE out, PROCESS_INFORMATI
 int adb_run(const char *args, char *out, int out_size, DWORD timeout_ms)
 {
     if (out && out_size) out[0] = 0;
+    if (!g_adb[0]) return -1;
     SECURITY_ATTRIBUTES sa = { sizeof(sa), NULL, TRUE };
     HANDLE rd = NULL, wr = NULL;
     if (!CreatePipe(&rd, &wr, &sa, 1 << 16)) return -1;
@@ -316,7 +317,7 @@ static DWORD WINAPI adb_thread(LPVOID)
     return 0;
 }
 
-void adb_start(void)
+void adb_find(void)
 {
     char off[8];
     if (GetEnvironmentVariableA("TL_NO_ADB", off, sizeof(off)) && off[0] == '1') { srv_log("adb: off (TL_NO_ADB=1)"); return; }
@@ -326,9 +327,14 @@ void adb_start(void)
         if (!n || n >= MAX_PATH)
             strcpy(g_adb, "C:\\Program Files\\Unity\\Hub\\Editor\\6000.6.12f1\\Editor\\Data\\PlaybackEngines\\AndroidPlayer\\SDK\\platform-tools\\adb.exe");
     }
-    if (GetFileAttributesA(g_adb) == INVALID_FILE_ATTRIBUTES) { srv_log("adb not found at %s (set adb= in config.txt)", g_adb); return; }
-    srv_log("adb: %s", g_adb);
-    g_thread = CreateThread(NULL, 0, adb_thread, NULL, 0, NULL);
+    if (GetFileAttributesA(g_adb) != INVALID_FILE_ATTRIBUTES) { srv_log("adb: %s", g_adb); return; }
+    srv_log("adb not found at %s (set adb= in config.txt)", g_adb);
+    g_adb[0] = 0;
+}
+
+void adb_start(void)
+{
+    if (g_adb[0]) g_thread = CreateThread(NULL, 0, adb_thread, NULL, 0, NULL);
 }
 
 void adb_stop(void)

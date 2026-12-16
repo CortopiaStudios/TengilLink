@@ -89,6 +89,7 @@ struct Server {
 
 extern Server S;
 
+void srv_log_open(void);  // no-op when open; another process can block it, see net_start
 void srv_log(const char *fmt, ...);
 void srv_data_path(char *out, const char *file);
 void config_load(bool starting);

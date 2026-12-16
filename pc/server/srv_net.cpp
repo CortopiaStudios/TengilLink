@@ -3,6 +3,7 @@
 
 #include "srv.h"
 #include "srv_net.h"
+#include <iphlpapi.h>
 
 #define CLOCK_SAMPLES 16
 #define MAX_PAYLOAD (4u << 20)
@@ -197,19 +198,54 @@ static DWORD WINAPI net_thread(LPVOID)
     return 0;
 }
 
+static int net_listen(void)  // 0, or the Winsock error
+{
+    g_listen = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    if (g_listen == INVALID_SOCKET) return WSAGetLastError();
+    sockaddr_in a = {};
+    a.sin_family = AF_INET;
+    a.sin_port = htons(TL_TCP_PORT);
+    a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);  // USB through adb reverse only; Wi-Fi (M6) will widen this
+    if (bind(g_listen, (sockaddr *)&a, sizeof(a)) == 0 && listen(g_listen, 2) == 0) return 0;
+    int error = WSAGetLastError();
+    closesocket(g_listen);
+    g_listen = INVALID_SOCKET;
+    return error;
+}
+
+// True when the process that opened the port has exited, so another one holds an inherited copy of its socket.
+static bool port_owner_gone(void)
+{
+    static char buf[256 * 1024];
+    DWORD size = sizeof(buf);
+    if (GetExtendedTcpTable(buf, &size, FALSE, AF_INET, TCP_TABLE_OWNER_PID_LISTENER, 0) != NO_ERROR) return false;
+    const MIB_TCPTABLE_OWNER_PID *t = (const MIB_TCPTABLE_OWNER_PID *)buf;
+    for (DWORD i = 0; i < t->dwNumEntries; i++) {
+        if (t->table[i].dwLocalPort != htons(TL_TCP_PORT)) continue;
+        HANDLE h = OpenProcess(SYNCHRONIZE, FALSE, t->table[i].dwOwningPid);
+        if (!h) return GetLastError() == ERROR_INVALID_PARAMETER;  // no such process; access denied means it runs
+        bool gone = WaitForSingleObject(h, 0) == WAIT_OBJECT_0;
+        CloseHandle(h);
+        return gone;
+    }
+    return false;
+}
+
 bool net_start(void)
 {
     InitializeCriticalSection(&g_send_lock);
     WSADATA wsa;
     if (WSAStartup(MAKEWORD(2, 2), &wsa) != 0) return false;
-    g_listen = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
-    if (g_listen == INVALID_SOCKET) return false;
-    sockaddr_in a = {};
-    a.sin_family = AF_INET;
-    a.sin_port = htons(TL_TCP_PORT);
-    a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);  // USB through adb reverse only; Wi-Fi (M6) will widen this
-    if (bind(g_listen, (sockaddr *)&a, sizeof(a)) != 0 || listen(g_listen, 2) != 0) {
-        srv_log("cannot listen on port %d (error %d)", TL_TCP_PORT, WSAGetLastError());
+    int error = net_listen();
+    if (error == WSAEADDRINUSE && port_owner_gone() && adb_run("kill-server", NULL, 0, 5000) == 0) {
+        // Servers up to 0.3.4 passed their socket and log file on to the adb daemon they started. The first server
+        // after an update from one of those finds both taken until that daemon exits.
+        for (int i = 0; i < 30 && (error = net_listen()) == WSAEADDRINUSE; i++) Sleep(100);
+        srv_log_open();
+        srv_log("port %d was held by an adb daemon from an older server: stopped that daemon", TL_TCP_PORT);
+    }
+    if (error) {
+        srv_log("cannot listen on port %d (error %d)", TL_TCP_PORT, error);
         return false;
     }
     CloseHandle(CreateThread(NULL, 0, net_thread, NULL, 0, NULL));

@@ -30,7 +30,7 @@ powershell -NoProfile -Command "(Get-Content -Raw '%ROOT%pc\runtime\tlrt.json').
 
 rem --- server ---
 if exist "%OUT%\tlserver.exe" "%OUT%\tlserver.exe" --quit
-cl %CFLAGS% /Fe"%OUT%\tlserver.exe" /Fo"%OUT%\obj\\" /Fd"%OUT%\obj\tlserver_vc.pdb" "%ROOT%pc\server\server.cpp" "%ROOT%pc\server\srv_net.cpp" "%ROOT%pc\server\srv_encode.cpp" "%ROOT%pc\server\srv_nvenc.cpp" "%ROOT%pc\server\srv_adb.cpp" %LFLAGS% /SUBSYSTEM:WINDOWS d3d11.lib dxgi.lib user32.lib gdi32.lib ws2_32.lib ole32.lib winmm.lib || exit /b 1
+cl %CFLAGS% /Fe"%OUT%\tlserver.exe" /Fo"%OUT%\obj\\" /Fd"%OUT%\obj\tlserver_vc.pdb" "%ROOT%pc\server\server.cpp" "%ROOT%pc\server\srv_net.cpp" "%ROOT%pc\server\srv_encode.cpp" "%ROOT%pc\server\srv_nvenc.cpp" "%ROOT%pc\server\srv_adb.cpp" %LFLAGS% /SUBSYSTEM:WINDOWS d3d11.lib dxgi.lib user32.lib gdi32.lib ws2_32.lib iphlpapi.lib ole32.lib winmm.lib || exit /b 1
 
 rem --- test app ---
 cl %CFLAGS% /Fe"%OUT%\xrtest.exe" /Fo"%OUT%\obj\\" /Fd"%OUT%\obj\xrtest_vc.pdb" "%ROOT%tools\xrtest.cpp" %LFLAGS% d3d12.lib dxgi.lib || exit /b 1

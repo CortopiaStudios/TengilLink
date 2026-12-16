@@ -23,6 +23,7 @@ void srv_on_disconnect(void);
 void srv_request_idr(void);
 
 // adb (srv_adb.cpp)
+void adb_find(void);               // before adb_run
 void adb_start(void);
-void adb_stop(void);               // undoes the prox override if it was applied
+void adb_stop(void);               // restores the headset settings
 int adb_run(const char *args, char *out, int out_size, DWORD timeout_ms);

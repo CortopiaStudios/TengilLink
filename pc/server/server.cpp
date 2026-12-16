@@ -39,6 +39,14 @@ void srv_data_path(char *out, const char *file)
     strcat(out, file);
 }
 
+void srv_log_open(void)
+{
+    if (g_log) return;
+    char path[MAX_PATH];
+    srv_data_path(path, "server.log");
+    g_log = _fsopen(path, "a", _SH_DENYWR);
+}
+
 // --- config ------------------------------------------------------------------------
 
 #define CONFIG_BOUNDARY "# boundary_off=1 turns the headset's boundary off during Play: no passthrough when the headset is put on,\n" \
@@ -676,9 +684,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmd, int show)
     S.mutex = CreateMutexW(NULL, TRUE, TL_MUTEX_SERVER);
     if (!S.mutex || GetLastError() == ERROR_ALREADY_EXISTS) return 0;
 
-    char path[MAX_PATH];
-    srv_data_path(path, "server.log");
-    g_log = _fsopen(path, "a", _SH_DENYWR);
+    srv_log_open();
     srv_log("tlserver %s starting (pid %lu)", TL_VERSION, GetCurrentProcessId());
 
     S.quit_event = CreateEventW(NULL, TRUE, FALSE, TL_EVENT_QUIT);
@@ -698,6 +704,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmd, int show)
     InitializeCriticalSection(&S.pending_lock);
     S.encode_event = CreateEventW(NULL, FALSE, FALSE, NULL);
     HANDLE encoder = CreateThread(NULL, 0, encode_thread, NULL, 0, NULL);
+    adb_find();
     net_start();
     adb_start();
 

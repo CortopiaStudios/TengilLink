@@ -28,8 +28,6 @@ namespace Cortopia.TengilLink.Editor
         const string AdbEnv = "TL_ADB";
         const string DevEnv = "TL_DEV";  // set by TengilLink's tools\unity.ps1: a dev build is in use, leave it alone
 
-        static string s_runtimeJson;
-
         static TengilLink()
         {
             Apply();
@@ -151,11 +149,13 @@ namespace Cortopia.TengilLink.Editor
                 ClearIfOurs(RuntimeEnv);
                 return;
             }
-            if (s_runtimeJson == null || !File.Exists(s_runtimeJson)) s_runtimeJson = InstallBinaries();
-            if (s_runtimeJson == null) return;
-            Environment.SetEnvironmentVariable(OtherRuntimeEnv, s_runtimeJson);
-            Environment.SetEnvironmentVariable(SelectedRuntimeEnv, s_runtimeJson);
-            Environment.SetEnvironmentVariable(RuntimeEnv, s_runtimeJson);
+            // Looked up every time, not kept: a package update without C# changes reloads no scripts, so a kept path
+            // would go on running the old version until the editor restarts.
+            string runtimeJson = InstallBinaries();
+            if (runtimeJson == null) return;
+            Environment.SetEnvironmentVariable(OtherRuntimeEnv, runtimeJson);
+            Environment.SetEnvironmentVariable(SelectedRuntimeEnv, runtimeJson);
+            Environment.SetEnvironmentVariable(RuntimeEnv, runtimeJson);
             string adb = Path.Combine(EditorApplication.applicationContentsPath, "PlaybackEngines", "AndroidPlayer", "SDK", "platform-tools", "adb.exe");
             if (File.Exists(adb)) Environment.SetEnvironmentVariable(AdbEnv, adb);
             else Debug.LogWarning("TengilLink: no adb in this Unity install (add the Android Build Support module). The headset will not be woken or updated; set adb= in TengilLink's config.txt to use another adb.");
