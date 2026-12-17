@@ -80,6 +80,7 @@ static bool recv_all(SOCKET s, void *data, size_t size)
     return true;
 }
 
+bool net_listening(void) { return g_listen != INVALID_SOCKET; }
 bool net_connected(void) { return g_client != INVALID_SOCKET; }
 
 // Sends one message made of up to two payload parts. Thread-safe.
@@ -246,6 +247,9 @@ bool net_start(void)
     }
     if (error) {
         srv_log("cannot listen on port %d (error %d)", TL_TCP_PORT, error);
+        char text[160];
+        snprintf(text, sizeof(text), "Another program uses port %d, so the headset cannot connect. Close that program or restart the PC.", TL_TCP_PORT);
+        srv_problem(text);
         return false;
     }
     CloseHandle(CreateThread(NULL, 0, net_thread, NULL, 0, NULL));

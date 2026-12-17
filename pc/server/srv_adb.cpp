@@ -219,12 +219,28 @@ static void hold_stop(void)
     g_hold = NULL;
 }
 
+// adb's error, as something the user can act on.
+static void adb_problem(const char *error)
+{
+    if (!net_listening()) return;  // that problem comes first, and is already shown
+    char text[512];
+    if (strstr(error, "unauthorized")) srv_problem("The headset has not allowed this PC yet. Put it on and accept \"Allow USB debugging\" (tick \"Always allow from this computer\"). No prompt: unplug the cable and plug it in again.");
+    else if (strstr(error, "no devices")) srv_problem("No headset found over USB. Check that it is on, that developer mode is on (Meta Horizon phone app), and that the cable carries data, not only power.");
+    else if (strstr(error, "offline")) srv_problem("The headset does not answer over USB. Unplug the cable and plug it in again, or restart the headset.");
+    else if (strstr(error, "more than one")) srv_problem("More than one Android device is connected. Unplug the others and close Android emulators.");
+    else {
+        snprintf(text, sizeof(text), "adb cannot reach the headset: %s", error[0] ? error : "no answer");
+        srv_problem(text);
+    }
+}
+
 static DWORD WINAPI adb_thread(LPVOID)
 {
     char out[4096];
     char reverse[64];
     snprintf(reverse, sizeof(reverse), "reverse tcp:%d tcp:%d", TL_TCP_PORT, TL_TCP_PORT);
     int device = -1;  // unknown
+    char error[256] = "";  // adb's last answer while there is no headset
     LONG seen_instance = 0;  // the runtime usually starts this server, so its instance may predate this thread
     bool playing = false;
     int attempts = 0;
@@ -246,6 +262,7 @@ static DWORD WINAPI adb_thread(LPVOID)
             next_hold = now;
             play_start = now;
             play_stats = S.stats_count;
+            if (device == 1 && net_listening()) srv_problem("");  // from an earlier Play
             InterlockedExchange64(&S.first_stats_time, 0);
             srv_log("app started XR: waking the headset");
             config_load(false);
@@ -271,12 +288,16 @@ static DWORD WINAPI adb_thread(LPVOID)
             int code = adb_run("start-server", out, sizeof(out), 30000);
             if (code == 0) code = adb_run(reverse, out, sizeof(out), 5000);
             int d = code == 0;
-            if (d != device) {
-                out[strcspn(out, "\r\n")] = 0;
-                if (d) ensure_client();
-                if (d) srv_log("adb: headset found, reverse tunnel on port %d", TL_TCP_PORT);
-                else srv_log("adb: no headset (%s)", out);
-            }
+            out[strcspn(out, "\r\n")] = 0;
+            out[sizeof(error) - 1] = 0;
+            if (d && device != 1) {
+                ensure_client();
+                srv_log("adb: headset found, reverse tunnel on port %d", TL_TCP_PORT);
+                if (net_listening()) srv_problem("");
+            } else if (!d && (device != 0 || strcmp(out, error))) {
+                srv_log("adb: no headset (%s)", out);
+                strcpy(error, out);
+            } else if (!d) adb_problem(error);  // twice in a row: a headset takes a moment to show up after adb starts
             device = d;
             now = tl_now_ns();  // the above can take seconds, and the silence check below must not count them
         }
@@ -307,10 +328,16 @@ static DWORD WINAPI adb_thread(LPVOID)
                 wake();
                 attempts++;
                 next_wake = now + WAKE_INTERVAL_NS;
-                if (attempts == WAKE_ATTEMPTS) srv_log("headset not responding: giving up until the next Play");
+                if (attempts == WAKE_ATTEMPTS) {
+                    srv_log("headset not responding: giving up until the next Play");
+                    if (net_listening()) srv_problem("The headset is connected over USB but does not show the game. Put it on and press Play again, or restart the headset.");
+                }
             }
         }
-        if (headset_showing()) attempts = attempts ? 1 : 0;  // a later sleep during the same Play gets fresh attempts
+        if (headset_showing()) {
+            attempts = attempts ? 1 : 0;  // a later sleep during the same Play gets fresh attempts
+            srv_problem("");
+        }
 
         for (int i = 0; i < 2 && !S.quit; i++) Sleep(50);
     }
@@ -329,6 +356,7 @@ void adb_find(void)
     }
     if (GetFileAttributesA(g_adb) != INVALID_FILE_ATTRIBUTES) { srv_log("adb: %s", g_adb); return; }
     srv_log("adb not found at %s (set adb= in config.txt)", g_adb);
+    srv_problem("adb was not found. Add the Android Build Support module to this Unity version, or set adb= in Tools > TengilLink > Edit Settings.");
     g_adb[0] = 0;
 }
 

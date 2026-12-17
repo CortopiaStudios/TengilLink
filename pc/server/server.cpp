@@ -47,6 +47,21 @@ void srv_log_open(void)
     g_log = _fsopen(path, "a", _SH_DENYWR);
 }
 
+// headset.txt: what keeps Play from reaching the headset, empty when nothing does. The editor script
+// (Unity\Editor\TengilLink.cs) shows it in the Console.
+void srv_problem(const char *text)
+{
+    static char shown[512] = "?";
+    if (!strcmp(text, shown)) return;
+    snprintf(shown, sizeof(shown), "%s", text);
+    char path[MAX_PATH];
+    srv_data_path(path, "headset.txt");
+    FILE *f = fopen(path, "w");
+    if (!f) return;
+    fputs(text, f);
+    fclose(f);
+}
+
 // --- config ------------------------------------------------------------------------
 
 #define CONFIG_BOUNDARY "# boundary_off=1 turns the headset's boundary off during Play: no passthrough when the headset is put on,\n" \
@@ -704,6 +719,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmd, int show)
     InitializeCriticalSection(&S.pending_lock);
     S.encode_event = CreateEventW(NULL, FALSE, FALSE, NULL);
     HANDLE encoder = CreateThread(NULL, 0, encode_thread, NULL, 0, NULL);
+    srv_problem("");
     adb_find();
     net_start();
     adb_start();

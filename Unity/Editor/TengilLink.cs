@@ -91,6 +91,31 @@ namespace Cortopia.TengilLink.Editor
                 if (Enabled || !string.IsNullOrEmpty(Environment.GetEnvironmentVariable(DevEnv))) SuspendGpuOcclusion();
             }
             else if (state == PlayModeStateChange.EnteredEditMode) RestoreGpuOcclusion();
+
+            EditorApplication.update -= ShowHeadsetProblem;
+            if (state == PlayModeStateChange.EnteredPlayMode && Enabled)
+            {
+                s_headsetProblem = "";
+                s_nextHeadsetCheck = EditorApplication.timeSinceStartup + 5;  // time for the server to look for the headset
+                EditorApplication.update += ShowHeadsetProblem;
+            }
+        }
+
+        // tlserver writes what keeps Play from reaching the headset to headset.txt, empty when nothing does.
+        // Without this, Play just runs with nothing in the headset, and only server.log says why.
+        static string s_headsetProblem;
+        static double s_nextHeadsetCheck;
+
+        static void ShowHeadsetProblem()  // only runs during Play
+        {
+            if (EditorApplication.timeSinceStartup < s_nextHeadsetCheck) return;
+            s_nextHeadsetCheck = EditorApplication.timeSinceStartup + 2;
+            string problem;
+            try { problem = File.ReadAllText(Path.Combine(DataFolder, "headset.txt")); }
+            catch (IOException) { return; }  // not written yet, or being written
+            if (problem == s_headsetProblem) return;
+            s_headsetProblem = problem;
+            if (problem.Length > 0) Debug.LogWarning($"TengilLink: {problem}");
         }
 
         // With GPU occlusion culling on, URP (17.6) records the main opaque pass twice, and in XR on Android

@@ -3,6 +3,7 @@
 #pragma once
 
 bool net_start(void);
+bool net_listening(void);
 bool net_connected(void);
 bool net_send(uint32_t type, const void *a, size_t a_size, const void *b, size_t b_size);
 void net_ping(void);
